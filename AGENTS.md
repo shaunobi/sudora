@@ -14,3 +14,20 @@
 - Be opinionated. Offer one workflow instead of settings that accommodate others.
 - AI is built in, with no on/off switch. Set minimum requirements instead: Apple silicon and the ability to run local models with MLX.
 - Models only suggest. They never act on mail. The user takes every action.
+
+## Color palette
+
+| Role | Pantone TCX | Hex |
+|---|---|---|
+| Main, turquoise | 15-5519 Turquoise | `#45B5AA` |
+| Rose | 17-1831 Carmine | `#BC4869` |
+| Amber | 14-1045 Amber | `#EFAD55` |
+| Violet | 18-3633 Deep Lavender | `#775496` |
+| Dark turquoise, for text on white | 18-5020 Parasailing | `#00736C` |
+| Pale turquoise, for backgrounds | 12-5409 Fair Aqua | `#B8E2DC` |
+| Near-black | 19-5320 Ponderosa Pine | `#203B3D` |
+
+- Use white text on rose and violet, and near-black text on turquoise and amber.
+- Use mostly neutrals, some turquoise, and small touches of the rest.
+- Pair color with a word or icon. Rose and violet look alike to people who have trouble seeing red.
+- Hex values are screen approximations from a community list. Check a physical Pantone swatch before printing.
