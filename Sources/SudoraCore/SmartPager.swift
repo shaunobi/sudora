@@ -1,4 +1,4 @@
-import Foundation
+import CoreGraphics
 
 public enum SmartPager {
     public static func destination(
