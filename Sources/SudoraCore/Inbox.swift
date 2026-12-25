@@ -1,68 +1,13 @@
 import Foundation
 
-public struct MailThread: Decodable, Identifiable, Sendable {
-    public let id: String
-    public let subject: String
-    public fileprivate(set) var messages: [MailMessage]
-}
-
-public struct MailMessage: Decodable, Identifiable, Sendable {
-    public let id: String
-    public let name: String
-    public let address: String
-    public let date: Date
-    public let body: String
-    public let sent: Bool
-    public let guess: AppGuess?
-
-    public var isNew: Bool { flags.isNew }
-    public var unread: Bool { flags.unread }
-    public var tagged: Bool { flags.tagged }
-
-    public struct Flags: Codable, Equatable, Sendable {
-        public fileprivate(set) var isNew: Bool
-        public fileprivate(set) var unread: Bool
-        public fileprivate(set) var tagged = false
-    }
-    fileprivate var flags: Flags
-
-    private enum CodingKeys: CodingKey {
-        case id, name, address, date, body, isNew, unread, sent, headers, html
-    }
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        id = try values.decode(String.self, forKey: .id)
-        name = try values.decode(String.self, forKey: .name)
-        address = try values.decode(String.self, forKey: .address)
-        date = try values.decode(Date.self, forKey: .date)
-        body = try values.decode(String.self, forKey: .body)
-        sent = try values.decode(Bool.self, forKey: .sent)
-        let fresh = try values.decode(Bool.self, forKey: .isNew)
-        let unread = try values.decode(Bool.self, forKey: .unread)
-        flags = Flags(isNew: !sent && fresh, unread: !sent && unread)
-        if sent {
-            guess = nil
-        } else {
-            guess = try AppGuess.classify(
-                headers: values.decode([String: String].self, forKey: .headers),
-                html: values.decode(String.self, forKey: .html)
-            )
-        }
-    }
-
-    fileprivate static func newer(_ a: Self, _ b: Self) -> Bool {
-        a.date == b.date ? a.id > b.id : a.date > b.date
-    }
-}
-
 public struct Inbox: Sendable {
     public enum Navigation: String, Codable, Sendable {
         case triage, readThrough
     }
 
-    public enum LoadError: Error {
-        case fixtureMissing, emptyInbox, emptyThread, duplicateID
+    public struct Output: Sendable {
+        public var decisions: [Decision] = []
+        public var edited: [MailMessage] = []
     }
 
     private struct Position: Equatable {
@@ -72,19 +17,21 @@ public struct Inbox: Sendable {
 
     private struct Edit {
         let id: UUID
-        let position: Position
-        let flags: MailMessage.Flags
-        let anchor: Position?
+        let focus: String
+        let anchor: String?
+        let before: [(id: String, flags: MailMessage.Flags)]
     }
 
-    static let source = "sample-v1"
-    private let arrivalOrder: [Position]
-    private let arrivalIndex: [String: Int]
+    private var arrivalOrder: [Position] = []
+    private var arrivalIndex: [String: Int] = [:]
     private var focus = Position(thread: 0, message: 0)
     private var anchor: Position?
     private var history: [Edit] = []
-    public private(set) var threads: [MailThread]
-    public private(set) var navigation: Navigation = .triage
+    private var route: Set<String> = []
+    private var output = Output()
+    private var landed = true
+    public private(set) var threads: [MailThread] = []
+    public private(set) var navigation: Navigation
 
     public var thread: MailThread { threads[focus.thread] }
     public var message: MailMessage { thread.messages[focus.message] }
@@ -93,75 +40,115 @@ public struct Inbox: Sendable {
     public private(set) var newCount = 0
     public private(set) var unreadCount = 0
     public private(set) var taggedCount = 0
+    public private(set) var queuedCount = 0
 
-    public init(events: [Decision] = [], navigation: Navigation = .triage) throws {
-        guard let url = Bundle.module.url(forResource: "inbox", withExtension: "json") else {
-            throw LoadError.fixtureMissing
-        }
-        try self.init(data: Data(contentsOf: url), events: events, navigation: navigation)
+    public init?(threads: [MailThread], navigation: Navigation = .triage) {
+        self.navigation = navigation
+        guard load(threads) else { return nil }
+        start(navigation)
     }
 
-    public init(data: Data, events: [Decision] = [], navigation: Navigation = .triage) throws {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        var rows = try decoder.decode([MailThread].self, from: data)
-        guard !rows.isEmpty else { throw LoadError.emptyInbox }
-
-        var threadIDs = Set<String>()
-        var messageIDs = Set<String>()
-        for i in rows.indices {
-            guard !rows[i].messages.isEmpty else { throw LoadError.emptyThread }
-            guard threadIDs.insert(rows[i].id).inserted else { throw LoadError.duplicateID }
-            for message in rows[i].messages {
-                guard messageIDs.insert(message.id).inserted else { throw LoadError.duplicateID }
-                if message.isNew { newCount += 1 }
-                if message.unread { unreadCount += 1 }
-            }
-            rows[i].messages.sort(by: MailMessage.newer)
-        }
-        rows.sort { MailMessage.newer($0.messages[0], $1.messages[0]) }
+    private mutating func load(_ rows: [MailThread]) -> Bool {
+        let rows = rows.filter { !$0.messages.isEmpty }
+            .sorted { MailMessage.newer($0.messages[0], $1.messages[0]) }
+        guard !rows.isEmpty else { return false }
         threads = rows
-        let positions = rows.indices.flatMap { i in
+        arrivalOrder = rows.indices.flatMap { i in
             rows[i].messages.indices.map { Position(thread: i, message: $0) }
-        }
-        arrivalOrder = positions.sorted { a, b in
+        }.sorted { a, b in
             MailMessage.newer(rows[b.thread].messages[b.message], rows[a.thread].messages[a.message])
         }
-        arrivalIndex = Dictionary(uniqueKeysWithValues: arrivalOrder.enumerated().map { i, p in
+        arrivalIndex = Dictionary(arrivalOrder.enumerated().map { i, p in
             (rows[p.thread].messages[p.message].id, i)
-        })
-
-        for event in events where event.source == Self.source {
-            guard let index = arrivalIndex[event.context.messageID] else { continue }
-            let target = arrivalOrder[index]
-            guard threads[target.thread].id == event.context.threadID else { continue }
-            setFlags(event.after, at: target)
+        }, uniquingKeysWith: { first, _ in first })
+        (newCount, unreadCount, taggedCount, queuedCount) = (0, 0, 0, 0)
+        for message in rows.lazy.flatMap(\.messages) {
+            count(message, 1)
+            if message.isNew { route.insert(message.id) }
         }
-        start(navigation)
+        return true
+    }
+
+    private mutating func count(_ message: MailMessage, _ amount: Int) {
+        if message.isNew { newCount += amount }
+        if message.unread { unreadCount += amount }
+        if message.tagged { taggedCount += amount }
+        if message.queued { queuedCount += amount }
+    }
+
+    public mutating func refresh(_ rows: [MailThread]) -> Bool {
+        let current = message.id
+        let place = focus.thread
+        let returning = contextAnchorID
+        guard load(rows) else { return false }
+        history.removeAll { edit in edit.before.contains { arrivalIndex[$0.id] == nil } }
+        anchor = nil
+        if let index = arrivalIndex[current] {
+            focus = arrivalOrder[index]
+            if let returning, let index = arrivalIndex[returning], arrivalOrder[index].thread == focus.thread {
+                anchor = arrivalOrder[index]
+            }
+        } else {
+            focus = entry(in: min(max(place - 1, 0), threads.count - 1))
+            landed = true
+        }
+        return true
     }
 
     public mutating func start(_ navigation: Navigation) {
         self.navigation = navigation
         anchor = nil
-        switch navigation {
-        case .triage:
-            focus = Position(thread: 0, message: 0)
-            oldestNew()
-        case .readThrough:
-            focus = entry(in: threads.count - 1)
+        landed = true
+        if let target = arrivalOrder.first(where: { item(at: $0).isNew }) {
+            focus = navigation == .triage ? target : entry(in: target.thread)
         }
     }
 
-    private mutating func setFlags(_ flags: MailMessage.Flags, at position: Position) {
-        let old = item(at: position).flags
-        if old.isNew != flags.isNew { newCount += flags.isNew ? 1 : -1 }
-        if old.unread != flags.unread { unreadCount += flags.unread ? 1 : -1 }
-        if old.tagged != flags.tagged { taggedCount += flags.tagged ? 1 : -1 }
-        threads[position.thread].messages[position.message].flags = flags
+    public mutating func take() -> Output {
+        defer { output = Output() }
+        return output
+    }
+
+    public var changes: [QueuedChange] {
+        threads.flatMap { thread in
+            thread.messages.filter(\.queued).map {
+                QueuedChange(folder: $0.folder, key: $0.id, subject: thread.subject, name: $0.name, address: $0.address,
+                             unread: $0.unread == $0.unreadOnServer ? nil : $0.unread, move: $0.move)
+            }
+        }
+    }
+
+    public mutating func forgetHistory() { history.removeAll() }
+
+    private mutating func setFlags(_ flags: MailMessage.Flags, at p: Position) {
+        guard item(at: p).flags != flags else { return }
+        count(item(at: p), -1)
+        threads[p.thread].messages[p.message].flags = flags
+        count(item(at: p), 1)
+        output.edited.append(item(at: p))
     }
 
     private func item(at p: Position) -> MailMessage {
         threads[p.thread].messages[p.message]
+    }
+
+    public mutating func open() {
+        guard message.unread || message.isNew else { return }
+        let before = message.flags
+        var after = before
+        after.unread = false
+        after.isNew = false
+        setFlags(after, at: focus)
+        log(.open, before: before, after: after)
+    }
+
+    private mutating func log(_ action: Decision.Action, id: UUID = UUID(), at time: Date = .now,
+                              before: MailMessage.Flags, after: MailMessage.Flags, undoOf: UUID? = nil) {
+        output.decisions.append(Decision(
+            id: id, timestamp: time,
+            context: .init(threadID: thread.id, messageID: message.id, threadMessageIDs: thread.messages.map(\.id),
+                           navigation: navigation, anchorID: contextAnchorID, before: before),
+            action: action, after: after, undoOf: undoOf))
     }
 
     @discardableResult
@@ -169,6 +156,8 @@ public struct Inbox: Sendable {
         guard next != focus else { return false }
         if !inContext || next == anchor { anchor = nil }
         focus = next
+        landed = false
+        open()
         return true
     }
 
@@ -217,85 +206,103 @@ public struct Inbox: Sendable {
         return move(to: anchor)
     }
 
-    public enum Direction: Int { case forward = -1, backward = 1 }
+    public enum Direction: Int, Sendable { case forward = -1, backward = 1 }
 
     private func neighbor(_ direction: Direction) -> Position? {
-        if anchor == nil && navigation == .triage {
-            guard let cursor = arrivalIndex[message.id] else { return nil }
+        if anchor == nil && navigation == .triage, let cursor = arrivalIndex[message.id] {
             let stride = direction == .forward ? 1 : -1
             var i = cursor + stride
             while arrivalOrder.indices.contains(i) {
                 let position = arrivalOrder[i]
-                if item(at: position).isNew { return position }
+                if route.contains(item(at: position).id), threads[position.thread].move == nil { return position }
                 i += stride
             }
-            return nil
         }
         let j = focus.message + direction.rawValue
         if thread.messages.indices.contains(j) {
             return Position(thread: focus.thread, message: j)
         }
-        guard anchor == nil else { return nil }
-        let i = focus.thread + direction.rawValue
-        guard threads.indices.contains(i) else { return nil }
-        return direction == .forward ? entry(in: i) : Position(thread: i, message: 0)
+        return anchor == nil ? neighborThread(direction) : nil
     }
 
-    public func canStep(_ direction: Direction) -> Bool {
-        neighbor(direction) != nil
+    private func neighborThread(_ direction: Direction) -> Position? {
+        var i = focus.thread + direction.rawValue
+        while threads.indices.contains(i) {
+            if threads[i].move == nil {
+                return direction == .forward ? entry(in: i) : Position(thread: i, message: 0)
+            }
+            i += direction.rawValue
+        }
+        return nil
     }
+
+    public func canStep(_ direction: Direction) -> Bool { neighbor(direction) != nil }
+
+    public var nextIsNew: Bool { neighbor(.forward).map { item(at: $0).isNew } ?? false }
 
     @discardableResult
     public mutating func step(_ direction: Direction) -> Bool {
         guard let next = neighbor(direction) else { return false }
+        if landed { open() }
         return move(to: next, inContext: anchor != nil)
     }
 
-    @discardableResult
-    public mutating func oldestNew() -> Bool {
-        guard let target = arrivalOrder.first(where: { item(at: $0).isNew }) else { return false }
-        return move(to: target)
-    }
+    public func canMove(_ kind: Move) -> Bool { thread.messages.contains(where: \.movable) }
 
     @discardableResult
     public mutating func decide(_ action: Decision.Action, id: UUID = UUID(), at time: Date = .now) -> Decision? {
-        var after = message.flags
-        var undoOf: UUID?
-        switch action {
-        case .undo:
-            guard let edit = history.popLast() else { return nil }
-            focus = edit.position
-            anchor = edit.anchor
-            after = edit.flags
-            undoOf = edit.id
-        case .tag:
-            after.tagged.toggle()
-        case .readNext, .unreadNext, .toggleRead:
-            guard !message.sent else { return nil }
-            after.isNew = false
-            after.unread = action == .toggleRead ? !message.unread : action == .unreadNext
-        }
-
         let before = message.flags
-        let changed = after != before
-        let target = focus
-        let origin = contextAnchorID
-        if changed {
-            if action != .undo {
-                history.append(Edit(id: id, position: focus, flags: before, anchor: anchor))
+        switch action {
+        case .open:
+            open()
+            return nil
+        case .undo:
+            guard let edit = history.popLast(), let index = arrivalIndex[edit.focus] else { return nil }
+            focus = arrivalOrder[index]
+            anchor = edit.anchor.flatMap { arrivalIndex[$0] }.map { arrivalOrder[$0] }
+            let current = message.flags
+            for (id, flags) in edit.before {
+                if let index = arrivalIndex[id] { setFlags(flags, at: arrivalOrder[index]) }
             }
+            log(.undo, id: id, at: time, before: current, after: message.flags, undoOf: edit.id)
+            return output.decisions.last
+        case .tag, .toggleRead:
+            guard action == .tag || !message.sent else { return nil }
+            if action == .toggleRead { landed = false }
+            var after = before
+            if action == .tag { after.tagged.toggle() } else {
+                after.unread.toggle()
+                after.isNew = false
+            }
+            remember(id, [focus])
             setFlags(after, at: focus)
+        case .archive, .delete:
+            let kind: Move = action == .archive ? .archive : .delete
+            let targets = thread.messages.indices.filter { thread.messages[$0].movable }
+                .map { Position(thread: focus.thread, message: $0) }
+            guard !targets.isEmpty else { return nil }
+            let next = thread.move == kind ? nil : kind
+            remember(id, targets)
+            for target in targets {
+                var after = item(at: target).flags
+                after.move = next
+                setFlags(after, at: target)
+            }
         }
-        if action == .readNext || action == .unreadNext {
-            if navigation == .readThrough || anchor != nil { step(.forward) }
-            else { oldestNew() }
-        }
-        guard changed else { return nil }
-        let row = threads[target.thread]
-        let context = Decision.Context(threadID: row.id, messageID: row.messages[target.message].id,
-                                       threadMessageIDs: row.messages.map(\.id), navigation: navigation,
-                                       anchorID: origin, before: before)
-        return Decision(id: id, timestamp: time, source: Self.source, context: context,
-                        action: action, after: after, undoOf: undoOf)
+        log(action, id: id, at: time, before: before, after: message.flags)
+        let decision = output.decisions.last
+        if thread.move != nil, action == .archive || action == .delete { leaveThread() }
+        return decision
+    }
+
+    private mutating func remember(_ id: UUID, _ targets: [Position]) {
+        history.append(Edit(id: id, focus: message.id, anchor: contextAnchorID,
+                            before: targets.map { (item(at: $0).id, item(at: $0).flags) }))
+    }
+
+    private mutating func leaveThread() {
+        anchor = nil
+        if let next = neighbor(.forward), next.thread != focus.thread { move(to: next) }
+        else if let next = neighborThread(.forward) ?? neighborThread(.backward) { move(to: next) }
     }
 }

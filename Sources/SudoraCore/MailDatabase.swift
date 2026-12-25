@@ -1,0 +1,361 @@
+import Foundation
+
+struct Arrival: Sendable {
+    var uid: UInt32 = 0
+    var key = ""
+    var name = ""
+    var address = ""
+    var date = Date.now
+    var unread = false
+    var deleted = false
+    var sent = false
+    var preview = ""
+    var guess: AppGuess?
+    var content = MessageContent()
+}
+
+public actor MailDatabase {
+    private let db: SQLite
+    private let journal: URL?
+
+    public init(directory: URL?) throws {
+        if let directory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let file = directory.appendingPathComponent("mail.sqlite")
+            db = try SQLite(path: file.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            journal = directory.appendingPathComponent("decisions.jsonl")
+        } else {
+            db = try SQLite(path: ":memory:")
+            journal = nil
+        }
+        try db.script("""
+        PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value BLOB);
+        CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY, path TEXT UNIQUE, name TEXT, role TEXT,
+            validity TEXT, signature TEXT, seeded INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, folder INTEGER, uid INTEGER, key TEXT, thread INTEGER,
+            subject TEXT, name TEXT, address TEXT, date REAL, sent INTEGER, unread INTEGER, deleted INTEGER,
+            preview TEXT, attachments INTEGER, guess BLOB, UNIQUE(folder, uid));
+        CREATE INDEX IF NOT EXISTS message_thread ON messages(thread);
+        CREATE INDEX IF NOT EXISTS message_key ON messages(key);
+        CREATE INDEX IF NOT EXISTS message_address ON messages(address);
+        CREATE TABLE IF NOT EXISTS contents(id INTEGER PRIMARY KEY, value BLOB);
+        CREATE TABLE IF NOT EXISTS links(message TEXT PRIMARY KEY, thread INTEGER);
+        CREATE INDEX IF NOT EXISTS link_thread ON links(thread);
+        CREATE TABLE IF NOT EXISTS local(key TEXT PRIMARY KEY, new INTEGER DEFAULT 0, tagged INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS changes(folder INTEGER, key TEXT, unread INTEGER, move TEXT, PRIMARY KEY(folder, key));
+        CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, value BLOB, updated REAL);
+        CREATE TABLE IF NOT EXISTS people(email TEXT PRIMARY KEY, name TEXT, written INTEGER);
+        CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(subject, people, body, content='', contentless_delete=1);
+        """)
+    }
+
+    public func value<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T? {
+        try db.rows("SELECT value FROM meta WHERE name=?", name) { try JSONDecoder().decode(T.self, from: $0.data(0)) }.first
+    }
+
+    public func set<T: Encodable>(_ name: String, _ value: T) throws {
+        try db.run("INSERT OR REPLACE INTO meta VALUES(?,?)", name, JSONEncoder().encode(value))
+    }
+
+    public func erase() throws {
+        try db.transaction {
+            for table in ["meta", "folders", "messages", "contents", "links", "local", "changes", "drafts", "people", "search"] {
+                try db.run("DELETE FROM \(table)")
+            }
+        }
+        try db.script("VACUUM")
+    }
+
+    public func folders() throws -> [MailFolder] {
+        try db.rows("""
+        SELECT id, path, name, role FROM folders ORDER BY CASE role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 WHEN 'drafts' THEN 2
+        WHEN 'archive' THEN 3 WHEN 'other' THEN 4 WHEN 'junk' THEN 5 ELSE 6 END, name COLLATE NOCASE
+        """) {
+            MailFolder(id: $0.int(0), path: $0.text(1), name: $0.text(2), role: .init(rawValue: $0.text(3)) ?? .other)
+        }
+    }
+
+    func setFolders(_ found: [(path: String, name: String, role: MailFolder.Role)]) throws {
+        try db.transaction {
+            let paths = Set(found.map(\.path))
+            for folder in try folders() where !paths.contains(folder.path) {
+                try clear(folder.id)
+                try db.run("DELETE FROM changes WHERE folder=?", folder.id)
+                try db.run("DELETE FROM folders WHERE id=?", folder.id)
+            }
+            for folder in found {
+                try db.run("""
+                INSERT INTO folders(path, name, role) VALUES(?,?,?)
+                ON CONFLICT(path) DO UPDATE SET name=excluded.name, role=excluded.role
+                """, folder.path, folder.name, folder.role.rawValue)
+            }
+        }
+    }
+
+    func state(of folder: Int64) throws -> (validity: String?, signature: String?, seeded: Bool) {
+        try db.rows("SELECT validity, signature, seeded FROM folders WHERE id=?", folder) {
+            ($0.optionalText(0), $0.optionalText(1), $0.bool(2))
+        }.first ?? (nil, nil, false)
+    }
+
+    func reset(_ folder: Int64, validity: String) throws {
+        try db.transaction {
+            try clear(folder)
+            try db.run("UPDATE folders SET validity=?, signature=NULL WHERE id=?", validity, folder)
+        }
+    }
+
+    func finish(_ folder: Int64, signature: String?) throws {
+        try db.run("UPDATE folders SET signature=?, seeded=1 WHERE id=?", signature, folder)
+    }
+
+    private func clear(_ folder: Int64) throws {
+        try db.run("DELETE FROM search WHERE rowid IN (SELECT id FROM messages WHERE folder=?)", folder)
+        try db.run("DELETE FROM contents WHERE id IN (SELECT id FROM messages WHERE folder=?)", folder)
+        try db.run("DELETE FROM messages WHERE folder=?", folder)
+    }
+
+    func reconcile(_ folder: Int64, server: [UInt32: Set<String>]) throws -> (missing: [UInt32], changed: Bool) {
+        try db.transaction {
+            var known = Set<UInt32>()
+            var changed = false
+            for row in try db.rows("SELECT id, uid, unread, deleted, key FROM messages WHERE folder=?", folder, map: {
+                (id: $0.int(0), uid: UInt32($0.int(1)), unread: $0.bool(2), deleted: $0.bool(3), key: $0.text(4))
+            }) {
+                guard let flags = server[row.uid] else {
+                    try remove(row.id)
+                    changed = true
+                    continue
+                }
+                known.insert(row.uid)
+                let unread = !flags.contains("\\seen"), deleted = flags.contains("\\deleted")
+                guard unread != row.unread || deleted != row.deleted else { continue }
+                changed = true
+                try db.run("UPDATE messages SET unread=?, deleted=? WHERE id=?", unread, deleted, row.id)
+                if !unread { try db.run("UPDATE local SET new=0 WHERE key=?", row.key) }
+            }
+            try db.run("""
+            UPDATE changes SET unread=NULL WHERE folder=? AND unread=
+                (SELECT unread FROM messages m WHERE m.folder=changes.folder AND m.key=changes.key)
+            """, folder)
+            try db.run("""
+            DELETE FROM changes WHERE folder=? AND (unread IS NULL AND move IS NULL
+                OR key NOT IN (SELECT key FROM messages WHERE folder=?))
+            """, folder, folder)
+            return (server.keys.filter { !known.contains($0) }.sorted(by: >), changed)
+        }
+    }
+
+    private func remove(_ id: Int64) throws {
+        try db.run("DELETE FROM search WHERE rowid=?", id)
+        try db.run("DELETE FROM contents WHERE id=?", id)
+        try db.run("DELETE FROM messages WHERE id=?", id)
+    }
+
+    func insert(_ arrivals: [Arrival], into folder: Int64, freshSince: Date) throws {
+        let encoder = JSONEncoder()
+        try db.transaction {
+            for a in arrivals {
+                let thread = try link(a)
+                try db.run("""
+                INSERT OR IGNORE INTO messages(folder, uid, key, thread, subject, name, address, date, sent, unread, deleted,
+                    preview, attachments, guess) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """, folder, a.uid, a.key, thread, a.content.subject, a.name, a.address, a.date.timeIntervalSince1970,
+                    a.sent, a.unread, a.deleted, a.preview, !a.content.attachments.isEmpty, a.guess.map(encoder.encode))
+                let id = db.lastID
+                try db.run("INSERT OR REPLACE INTO contents VALUES(?,?)", id, encoder.encode(a.content))
+                let people = ([Address(name: a.name, email: a.address)] + a.content.to + a.content.cc)
+                try db.run("INSERT OR REPLACE INTO search(rowid, subject, people, body) VALUES(?,?,?,?)",
+                           id, a.content.subject, people.map(\.full).joined(separator: " "), a.content.text)
+                if !a.sent, a.unread, a.date >= freshSince {
+                    try db.run("INSERT OR IGNORE INTO local(key, new) VALUES(?,1)", a.key)
+                }
+                for person in a.sent ? a.content.to + a.content.cc : [Address(name: a.name, email: a.address)] {
+                    try db.run("""
+                    INSERT INTO people VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET written=written+excluded.written,
+                        name=CASE WHEN name='' THEN excluded.name ELSE name END
+                    """, person.email.lowercased(), person.name, a.sent)
+                }
+            }
+        }
+    }
+
+    private func link(_ a: Arrival) throws -> Int64 {
+        var ids = Set(a.content.references)
+        ids.insert(a.content.messageID.isEmpty ? a.key : a.content.messageID)
+        var threads = Set<Int64>()
+        for id in ids {
+            threads.formUnion(try db.rows("SELECT thread FROM links WHERE message=?", id) { $0.int(0) })
+        }
+        let thread = try threads.min() ?? db.rows("SELECT COALESCE(MAX(thread),0)+1 FROM links") { $0.int(0) }[0]
+        for other in threads where other != thread {
+            try db.run("UPDATE messages SET thread=? WHERE thread=?", thread, other)
+            try db.run("UPDATE links SET thread=? WHERE thread=?", thread, other)
+        }
+        for id in ids { try db.run("INSERT OR REPLACE INTO links VALUES(?,?)", id, thread) }
+        return thread
+    }
+
+    private static let columns = """
+    m.key, m.folder, m.name, m.address, m.date, m.preview, m.sent, m.attachments, m.guess, m.unread,
+    COALESCE(l.new,0), COALESCE(l.tagged,0), c.unread, c.move, m.thread, m.subject, f.role
+    """
+    private static let joins = """
+    messages m JOIN folders f ON f.id=m.folder LEFT JOIN local l ON l.key=m.key
+    LEFT JOIN changes c ON c.folder=m.folder AND c.key=m.key
+    """
+
+    public func threads(in folder: MailFolder) throws -> [MailThread] {
+        let rows = try db.rows("""
+        SELECT \(Self.columns) FROM \(Self.joins) WHERE m.deleted=0 AND (m.folder=?1 OR (?2 AND f.role='sent'))
+        AND m.thread IN (SELECT thread FROM messages WHERE folder=?1 AND deleted=0)
+        ORDER BY m.folder=?1 DESC, m.date DESC
+        """, folder.id, ![.trash, .junk, .drafts].contains(folder.role)) { row in
+            try Self.message(row, movable: row.int(1) == folder.id && ![.trash, .drafts].contains(folder.role))
+        }
+        return Self.group(rows)
+    }
+
+    public func search(_ text: String) throws -> [MailThread] {
+        let words = text.split(whereSeparator: \.isWhitespace).map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"*" }
+        guard !words.isEmpty else { return [] }
+        let rows = try db.rows("""
+        SELECT \(Self.columns) FROM \(Self.joins) WHERE m.deleted=0 AND f.role NOT IN ('trash','junk') AND m.thread IN (
+            SELECT thread FROM messages WHERE deleted=0 AND id IN (SELECT rowid FROM search WHERE search MATCH ?)
+            GROUP BY thread ORDER BY MAX(date) DESC LIMIT 200)
+        ORDER BY f.role='inbox' DESC, m.date DESC
+        """, words.joined(separator: " ")) { row in
+            try Self.message(row, movable: ["inbox", "other", "archive"].contains(row.text(16)))
+        }
+        return Self.group(rows)
+    }
+
+    private static func message(_ row: SQLite.Row, movable: Bool) throws -> (thread: Int64, subject: String, message: MailMessage) {
+        let guess = row.data(8)
+        let unread = row.bool(9)
+        return (row.int(14), row.text(15), MailMessage(
+            id: row.text(0), folder: row.int(1), name: row.text(2), address: row.text(3),
+            date: Date(timeIntervalSince1970: row.double(4)), preview: row.text(5), sent: row.bool(6), movable: movable,
+            hasAttachments: row.bool(7), guess: guess.isEmpty ? nil : try JSONDecoder().decode(AppGuess.self, from: guess),
+            unreadOnServer: unread,
+            flags: .init(isNew: row.bool(10), unread: row.optionalInt(12).map { $0 != 0 } ?? unread, tagged: row.bool(11),
+                         move: row.optionalText(13).flatMap(Move.init(rawValue:)))))
+    }
+
+    private static func group(_ rows: [(thread: Int64, subject: String, message: MailMessage)]) -> [MailThread] {
+        var seen = Set<String>()
+        var order: [Int64] = []
+        var groups: [Int64: (subject: String, date: Date, messages: [MailMessage])] = [:]
+        for row in rows where seen.insert(row.message.id).inserted {
+            if groups[row.thread] == nil {
+                order.append(row.thread)
+                groups[row.thread] = (row.subject, row.message.date, [])
+            }
+            groups[row.thread]!.messages.append(row.message)
+        }
+        return order.compactMap { id in
+            guard let group = groups[id] else { return nil }
+            let subject = Outgoing.bare(group.subject)
+            return MailThread(id: String(id), subject: subject.isEmpty ? "(No subject)" : subject, messages: group.messages)
+        }
+    }
+
+    public func contents(_ thread: MailThread) throws -> [String: MessageContent] {
+        var result: [String: MessageContent] = [:]
+        for message in thread.messages {
+            result[message.id] = try content(message.id, folder: message.folder)
+        }
+        return result
+    }
+
+    public func content(_ key: String, folder: Int64) throws -> MessageContent? {
+        try db.rows("SELECT c.value FROM contents c JOIN messages m ON m.id=c.id WHERE m.key=? AND m.folder=? LIMIT 1",
+                    key, folder) { try JSONDecoder().decode(MessageContent.self, from: $0.data(0)) }.first
+    }
+
+    func location(_ key: String, folder: Int64) throws -> [UInt32] {
+        try db.rows("SELECT uid FROM messages WHERE key=? AND folder=? AND deleted=0 ORDER BY uid DESC", key, folder) { UInt32($0.int(0)) }
+    }
+
+    public func newest(inThreadOf key: String) throws -> Date? {
+        try db.rows("SELECT MAX(date) FROM messages WHERE sent=0 AND deleted=0 AND thread=(SELECT thread FROM messages WHERE key=? LIMIT 1)", key) {
+            Date(timeIntervalSince1970: $0.double(0))
+        }.first
+    }
+
+    public func save(_ output: Inbox.Output) throws {
+        try db.transaction {
+            for m in output.edited {
+                try db.run("INSERT OR REPLACE INTO local VALUES(?,?,?)", m.id, m.isNew, m.tagged)
+                try db.run("DELETE FROM changes WHERE folder=? AND key=?", m.folder, m.id)
+                if m.queued {
+                    try db.run("INSERT INTO changes VALUES(?,?,?,?)", m.folder, m.id,
+                               m.unread == m.unreadOnServer ? nil : m.unread, m.move?.rawValue)
+                }
+            }
+        }
+        guard let journal, !output.decisions.isEmpty else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        var lines = Data()
+        for decision in output.decisions { lines += try encoder.encode(decision) + [10] }
+        if !FileManager.default.fileExists(atPath: journal.path) {
+            FileManager.default.createFile(atPath: journal.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        let file = try FileHandle(forWritingTo: journal)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        try file.write(contentsOf: lines)
+    }
+
+    public func changes() throws -> [QueuedChange] {
+        try db.rows("""
+        SELECT c.folder, c.key, m.subject, m.name, m.address, c.unread, c.move FROM changes c
+        JOIN messages m ON m.folder=c.folder AND m.key=c.key WHERE m.deleted=0
+        GROUP BY c.folder, c.key ORDER BY c.move IS NULL, c.move, m.date DESC
+        """) {
+            QueuedChange(folder: $0.int(0), key: $0.text(1), subject: $0.text(2), name: $0.text(3), address: $0.text(4),
+                         unread: $0.optionalInt(5).map { $0 != 0 }, move: $0.optionalText(6).flatMap(Move.init(rawValue:)))
+        }
+    }
+
+    func applied(_ change: QueuedChange) throws {
+        try db.transaction {
+            if change.move != nil {
+                for id in try db.rows("SELECT id FROM messages WHERE folder=? AND key=?", change.folder, change.key, map: { $0.int(0) }) {
+                    try remove(id)
+                }
+                try db.run("DELETE FROM changes WHERE folder=? AND key=?", change.folder, change.key)
+            } else if let unread = change.unread {
+                try db.run("UPDATE messages SET unread=? WHERE folder=? AND key=?", unread, change.folder, change.key)
+                try db.run("DELETE FROM changes WHERE folder=? AND key=? AND unread=? AND move IS NULL",
+                           change.folder, change.key, unread)
+            }
+        }
+    }
+
+    public func people(matching text: String) throws -> [Address] {
+        guard !text.isEmpty else { return [] }
+        let pattern = text.replacingOccurrences(of: "%", with: "") + "%"
+        return try db.rows("""
+        SELECT name, email FROM people WHERE email LIKE ?1 OR name LIKE ?1 OR name LIKE '% ' || ?1
+        ORDER BY written DESC, email LIMIT 6
+        """, pattern) { Address(name: $0.text(0), email: $0.text(1)) }
+    }
+
+    public func drafts() throws -> [Draft] {
+        try db.rows("SELECT value FROM drafts ORDER BY updated DESC") { try JSONDecoder().decode(Draft.self, from: $0.data(0)) }
+    }
+
+    public func save(_ draft: Draft) throws {
+        try db.run("INSERT OR REPLACE INTO drafts VALUES(?,?,?)", draft.id.uuidString, JSONEncoder().encode(draft),
+                   Date.now.timeIntervalSince1970)
+    }
+
+    public func deleteDraft(_ id: UUID) throws {
+        try db.run("DELETE FROM drafts WHERE id=?", id.uuidString)
+    }
+}

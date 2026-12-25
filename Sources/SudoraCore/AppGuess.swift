@@ -1,6 +1,6 @@
 import Foundation
 
-public struct AppGuess: Equatable, Sendable {
+public struct AppGuess: Codable, Equatable, Sendable {
     public let app: String
     public let confidence: String
     public let evidence: String

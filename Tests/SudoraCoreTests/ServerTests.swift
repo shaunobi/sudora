@@ -1,0 +1,329 @@
+import Foundation
+import XCTest
+@testable import SudoraCore
+
+final class PracticeServer: @unchecked Sendable {
+    struct State: Decodable {
+        struct Message: Decodable { let uid: Int, flags: [String], raw: String }
+        struct Sent: Decodable { let to: [String], data: String }
+        let log: [String], sent: [Sent], events: [String: String], folders: [String: [Message]]
+    }
+
+    private let process = Process()
+    private let input = Pipe()
+    let ports: [Int]
+    let password = "pa\"ss\\word"
+    var web: URL { URL(string: "http://127.0.0.1:\(ports[2])/")! }
+
+    init(_ arguments: String...) throws {
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("practice_server.py").path] + arguments
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        ports = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+            .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+    }
+
+    deinit { process.terminate() }
+
+    var settings: AccountSettings {
+        AccountSettings(name: "Robin Davis", email: "robin@studio.example", user: "robin@studio.example",
+                        incoming: Server(host: "127.0.0.1", port: ports[0], security: .none),
+                        outgoing: Server(host: "127.0.0.1", port: ports[1], security: .none))
+    }
+
+    func post(_ text: String, path: String = "", folder: String = "INBOX", flags: String = "", date: String? = nil) async throws {
+        var request = URLRequest(url: web.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.httpBody = Data(text.utf8)
+        request.setValue(folder, forHTTPHeaderField: "X-Folder")
+        request.setValue(flags, forHTTPHeaderField: "X-Flags")
+        if let date { request.setValue(date, forHTTPHeaderField: "X-Date") }
+        _ = try await URLSession.shared.data(for: request)
+    }
+
+    func mail(_ id: String, _ subject: String, from: String = "Elena Park <elena@atlas.example>", minutes: Double = 0,
+              extra: String = "", body: String = "Hello there.", folder: String = "INBOX", flags: String = "") async throws {
+        let date = MailText.formatter("EEE, d MMM yyyy HH:mm:ss Z").string(from: Date.now.addingTimeInterval(minutes * 60 - 3600))
+        try await post("Message-ID: <\(id)>\nDate: \(date)\nFrom: \(from)\nTo: robin@studio.example\nSubject: \(subject)\n\(extra)"
+                       + (extra.lowercased().contains("content-type") ? "\n" : "Content-Type: text/plain; charset=utf-8\n\n") + body,
+                       folder: folder, flags: flags)
+    }
+
+    func state() async throws -> State {
+        try await JSONDecoder().decode(State.self, from: URLSession.shared.data(from: web).0)
+    }
+}
+
+final class Reports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    var failures: [String] { lock.withLock { values } }
+    func add(_ event: MailAccount.Event) {
+        if case .failed(let text) = event { lock.withLock { values.append(text) } }
+    }
+}
+
+final class ServerTests: XCTestCase {
+    private func account(_ server: PracticeServer) throws -> (MailAccount, MailDatabase, Reports) {
+        let database = try MailDatabase(directory: nil)
+        let reports = Reports()
+        return (MailAccount(settings: server.settings, password: server.password, database: database) { reports.add($0) }, database, reports)
+    }
+
+    private func inbox(_ database: MailDatabase) async throws -> [MailThread] {
+        let folder = try await database.folders().first { $0.role == .inbox }
+        return try await database.threads(in: XCTUnwrap(folder))
+    }
+
+    private let designed = """
+    --a\nContent-Type: multipart/alternative; boundary=b\n\n--b\nContent-Type: text/plain; charset=iso-8859-1
+    Content-Transfer-Encoding: quoted-printable\n\nCaf=E9 menu\n--b\nContent-Type: text/html; charset=utf-8\n\n<p>Café <img src="cid:pic@x"></p>\n--b--
+    --a\nContent-Type: image/png; name=pic.png\nContent-ID: <pic@x>\nContent-Disposition: inline; filename=pic.png\nContent-Transfer-Encoding: base64\n\niVBORw0K
+    --a\nContent-Type: application/pdf\nContent-Disposition: attachment; filename="menu, spring.pdf"\nContent-Transfer-Encoding: base64\n\nJVBERi0x\n--a--
+    """
+
+    func testReadingNeverChangesTheMailbox() async throws {
+        let server = try PracticeServer()
+        try await server.mail("one@x", "Lunch", body: "Shall we?")
+        try await server.mail("two@x", "Re: Lunch", from: "robin@studio.example", minutes: 1, extra: "In-Reply-To: <one@x>\n",
+                              folder: "INBOX.Sent", flags: "\\Seen")
+        try await server.mail("three@x", "=?utf-8?q?Men=C3=BC?=", minutes: 2,
+                              extra: "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=a\n", body: designed)
+        let before = try await server.state().folders.mapValues { $0.map(\.flags) }
+        let (account, database, reports) = try account(server)
+        await account.refresh()
+        XCTAssertEqual(reports.failures, [])
+
+        let folders = try await database.folders()
+        XCTAssertEqual(folders.map(\.name), ["Inbox", "Sent", "Entwürfe", "Trash"])
+        let threads = try await inbox(database)
+        XCTAssertEqual(threads.map(\.subject), ["Menü", "Lunch"])
+        XCTAssertEqual(threads[1].messages.map(\.sent), [true, false])
+        XCTAssertEqual(threads[1].messages.map(\.movable), [false, true])
+        XCTAssertTrue(threads[1].messages[1].isNew)
+
+        let menu = threads[0].messages[0]
+        let content = try await database.contents(threads[0])[menu.id]!
+        XCTAssertEqual(content.text, "Café menu")
+        XCTAssertEqual(content.attachments.map(\.name), ["menu, spring.pdf"])
+        let file = try await account.data(for: content.attachments[0], of: menu)
+        XCTAssertEqual(String(decoding: file, as: UTF8.self), "%PDF-1")
+
+        let found = try await database.search("caf men")
+        XCTAssertEqual(found.map(\.subject), ["Menü"])
+        let nothing = try await database.search("\"unbalanced (")
+        XCTAssertTrue(nothing.isEmpty)
+
+        let state = try await server.state()
+        XCTAssertEqual(state.folders.mapValues { $0.map(\.flags) }, before)
+        for command in state.log {
+            XCTAssertTrue(["LIST", "STATUS", "EXAMINE", "FETCH"].contains { command.hasPrefix($0) }, command)
+            XCTAssertFalse(command.contains("BODY["), "Only peeking leaves mail unread.")
+        }
+        await account.refresh()
+        let again = try await server.state().log.dropFirst(state.log.count)
+        XCTAssertTrue(again.allSatisfy { !$0.hasPrefix("FETCH") }, "Unchanged folders are not read again.")
+    }
+
+    func testNewMailRemovalReadElsewhereAndRenumbering() async throws {
+        let server = try PracticeServer()
+        try await server.mail("one@x", "One")
+        try await server.mail("two@x", "Two", minutes: 1)
+        let (account, database, reports) = try account(server)
+        await account.refresh()
+        let first = try await inbox(database)
+        var view = try XCTUnwrap(Inbox(threads: first))
+        view.open()
+        view.decide(.tag)
+        try await database.save(view.take())
+        let queued = try await database.changes()
+        XCTAssertEqual(queued.map(\.unread), [false])
+
+        try await server.post("1", path: "flags", flags: "\\Seen")
+        try await server.post("2", path: "flags", flags: "\\Seen \\Deleted")
+        try await server.mail("three@x", "Three", minutes: 2, extra: "References: <one@x>\n")
+        await account.refresh()
+        let threads = try await inbox(database)
+        XCTAssertEqual(threads.count, 1)
+        XCTAssertEqual(threads[0].messages.count, 2)
+        XCTAssertTrue(threads[0].messages[1].tagged)
+        XCTAssertFalse(threads[0].messages[1].queued)
+        let left = try await database.changes()
+        XCTAssertTrue(left.isEmpty, "Mail read elsewhere needs no change.")
+
+        try await server.post("", path: "renumber")
+        await account.refresh()
+        let after = try await inbox(database)
+        XCTAssertEqual(after[0].messages.count, 2)
+        XCTAssertTrue(after[0].messages[1].tagged)
+        XCTAssertEqual(reports.failures, [])
+    }
+
+    func testWrongPasswordIsExplainedWithoutRepeatingIt() async throws {
+        let server = try PracticeServer()
+        do {
+            try await MailAccount.check(server.settings, password: "wrong-one")
+            XCTFail("Signed in with the wrong password.")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("sign-in"))
+            XCTAssertFalse(error.localizedDescription.contains("wrong-one"))
+        }
+        XCTAssertThrowsError(try Wire(Server(host: "mail.example.com", port: 143, security: .none)))
+    }
+
+    func testCalendarsAreFound() async throws {
+        let server = try PracticeServer()
+        let calendars = try await CalendarServer(user: "robin", password: server.password).calendars(at: server.web.absoluteString)
+        XCTAssertEqual(calendars.map(\.name), ["Personal"])
+    }
+
+    func testStageLimits() {
+        XCTAssertThrowsError(try Stage.reading.check(recipients: ["me@b.example"], own: "me@b.example"))
+        XCTAssertNoThrow(try Stage.testing.check(recipients: ["Me@b.example"], own: "me@b.example"))
+        XCTAssertThrowsError(try Stage.testing.check(recipients: ["me@b.example", "you@b.example"], own: "me@b.example"))
+        XCTAssertNoThrow(try Stage.full.check(recipients: ["you@b.example"], own: "me@b.example"))
+        func change(_ address: String, _ move: Move?) -> QueuedChange {
+            QueuedChange(folder: 1, key: "k", subject: "", name: "", address: address, unread: false, move: move)
+        }
+        XCTAssertNotNil(Stage.testing.refusal(for: change("you@b.example", .delete), own: "me@b.example"))
+        XCTAssertNil(Stage.testing.refusal(for: change("me@b.example", .delete), own: "me@b.example"))
+        XCTAssertNil(Stage.testing.refusal(for: change("you@b.example", nil), own: "me@b.example"))
+        XCTAssertNotNil(Stage.reading.refusal(for: change("me@b.example", nil), own: "me@b.example"))
+    }
+
+    #if !CHANGES
+    func testReadingVersionRefusesEveryChange() async throws {
+        let server = try PracticeServer()
+        try await server.mail("one@x", "One")
+        let (account, database, _) = try account(server)
+        await account.refresh()
+        let rows = try await inbox(database)
+        var view = try XCTUnwrap(Inbox(threads: rows))
+        view.decide(.delete)
+        try await database.save(view.take())
+        let changes = try await database.changes()
+        XCTAssertEqual(changes.count, 1)
+        do { _ = try await account.apply(changes); XCTFail() } catch { XCTAssertTrue(error is Stage.Refusal) }
+        var draft = Draft()
+        draft.to = "robin@studio.example"
+        do { _ = try await account.send(draft); XCTFail() } catch { XCTAssertTrue(error is Stage.Refusal) }
+        let state = try await server.state()
+        XCTAssertTrue(state.sent.isEmpty)
+        XCTAssertEqual(state.folders["INBOX"]?.count, 1)
+    }
+    #endif
+
+    #if ANYONE
+    func testReviewedChangesReachTheServer() async throws {
+        for arguments in [[], ["--no-move"]] {
+            let server = try arguments.isEmpty ? PracticeServer() : PracticeServer("--no-move")
+            try await server.mail("read@x", "Read", minutes: 0)
+            try await server.mail("file@x", "File", minutes: 1)
+            try await server.mail("bin@x", "Bin", minutes: 2)
+            try await server.mail("late@x", "Late", minutes: 3)
+            let (account, database, reports) = try account(server)
+            await account.refresh()
+            let rows = try await inbox(database)
+        var view = try XCTUnwrap(Inbox(threads: rows))
+            view.open()
+            view.step(.forward)
+            view.decide(.archive)
+            view.decide(.delete)
+            view.decide(.delete)
+            try await database.save(view.take())
+            let reviewed = try await database.changes()
+            XCTAssertEqual(reviewed.compactMap(\.move), [.archive, .delete, .delete])
+
+            view.decide(.undo)
+            try await database.save(view.take())
+            let outcome = try await account.apply(reviewed)
+            XCTAssertEqual(outcome.applied, 3)
+            XCTAssertEqual(outcome.problems.count, 1, "A change made after the review waits.")
+            let state = try await server.state()
+            XCTAssertEqual(state.folders["INBOX"]?.count, 2)
+            XCTAssertEqual(state.folders["INBOX"]?.first?.flags, ["\\Seen"])
+            XCTAssertEqual(state.folders["INBOX.Archive"]?.count, 1)
+            XCTAssertEqual(state.folders["INBOX.Trash"]?.count, 1)
+            await account.refresh()
+            let threads = try await inbox(database)
+            XCTAssertEqual(threads.map(\.subject), ["Late", "Read"])
+            XCTAssertEqual(reports.failures, [])
+        }
+    }
+
+    func testChangesStopWhenTheFolderWasReplaced() async throws {
+        let server = try PracticeServer()
+        try await server.mail("one@x", "One")
+        let (account, database, _) = try account(server)
+        await account.refresh()
+        let rows = try await inbox(database)
+        var view = try XCTUnwrap(Inbox(threads: rows))
+        view.decide(.delete)
+        try await database.save(view.take())
+        try await server.post("", path: "renumber")
+        let outcome = try await account.apply(database.changes())
+        XCTAssertEqual(outcome.applied, 0)
+        let state = try await server.state()
+        XCTAssertEqual(state.folders["INBOX"]?.count, 1)
+    }
+
+    func testSendingWithAttachmentThenReadingItBack() async throws {
+        let server = try PracticeServer()
+        let (account, database, reports) = try account(server)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Größe \(UUID().uuidString).txt")
+        try Data("weights".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var draft = Draft()
+        draft.to = "Robin <robin@studio.example>"
+        draft.bcc = "quiet@b.example"
+        draft.subject = "Très bien"
+        draft.body = "Line one\n.\n.dots stay\nTrailing space \nEnd — ok"
+        draft.files = [.init(url: file, type: "text/plain")]
+        let warning = try await account.send(draft)
+        XCTAssertNil(warning)
+        let state = try await server.state()
+        XCTAssertEqual(state.sent.map(\.to), [["robin@studio.example", "quiet@b.example"]])
+        XCTAssertFalse(state.sent[0].data.contains("quiet"))
+        XCTAssertTrue(state.folders["INBOX.Sent"]?.first?.raw.contains("Bcc: quiet@b.example") == true)
+        await account.refresh()
+        let threads = try await inbox(database)
+        let message = try XCTUnwrap(threads.first?.messages.first)
+        let content = try await database.contents(threads[0])[message.id]!
+        XCTAssertEqual(threads[0].subject, "Très bien")
+        XCTAssertEqual(threads[0].messages.count, 1, "The Sent copy and the delivered copy are one message.")
+        XCTAssertEqual(content.text, draft.body)
+        XCTAssertEqual(content.attachments.map(\.name), [file.lastPathComponent])
+        let data = try await account.data(for: content.attachments[0], of: message)
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "weights")
+        XCTAssertEqual(reports.failures, [])
+
+        draft.to = "nobody@b.example"
+        do { _ = try await account.send(draft); XCTFail() } catch { XCTAssertTrue(error.localizedDescription.contains("No such person")) }
+    }
+
+    func testAnsweringAnInvitationRepliesAndFillsTheCalendar() async throws {
+        let server = try PracticeServer()
+        try await server.mail("meet@x", "Invitation", extra: "Content-Type: text/calendar; method=REQUEST; charset=utf-8\n",
+                              body: FormatTests.invitation.replacingOccurrences(of: "\r", with: ""))
+        let (account, database, _) = try account(server)
+        await account.refresh()
+        let threads = try await inbox(database)
+        let text = try await database.contents(threads[0]).values.first?.calendar
+        let invitation = try XCTUnwrap(Invitation(XCTUnwrap(text)))
+        let calendar = try await CalendarServer(user: "robin", password: server.password).calendars(at: server.web.absoluteString)[0]
+        let settings = CalendarSettings(user: "robin", calendar: calendar.url, name: calendar.name)
+        for answer in [Invitation.Answer.accept, .decline] {
+            _ = try await account.answer(invitation, answer, calendar: settings, calendarPassword: server.password)
+            let state = try await server.state()
+            XCTAssertEqual(state.events.count, 1)
+            XCTAssertTrue(state.events.values.first!.contains("PARTSTAT=\(answer.rawValue)"))
+        }
+        let state = try await server.state()
+        XCTAssertEqual(state.sent.count, 2)
+        XCTAssertTrue(state.sent[0].data.contains("method=REPLY"))
+    }
+    #endif
+}

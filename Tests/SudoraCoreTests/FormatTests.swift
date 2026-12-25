@@ -1,0 +1,138 @@
+import Foundation
+import XCTest
+@testable import SudoraCore
+
+final class FormatTests: XCTestCase {
+    func testHeadersAndCharsets() {
+        XCTAssertEqual(MailText.words("=?UTF-8?Q?Caf=C3=A9_?= =?utf-8?B?4oCUIG1lbnU=?= now"), "Café — menu now")
+        XCTAssertEqual(MailText.words("=?iso-8859-1?q?J=F6rg?="), "Jörg")
+        XCTAssertEqual(MailText.words("=?utf-8?B?w?= broken"), " broken")
+        XCTAssertEqual(MailText.folderName("INBOX.Entw&APw-rfe &- more"), "INBOX.Entwürfe & more")
+        XCTAssertEqual(MailText.string(Data([0x93, 0x68, 0x69, 0x94]), charset: ""), "“hi”")
+        XCTAssertEqual(MailText.parameter("filename", in: ["filename*0*": "utf-8''r%C3%A9", "filename*1": "sum.pdf"]), "résum.pdf")
+        XCTAssertEqual(MailText.date("Thu, 23 Apr 2026 10:42:00 -0400 (EDT)"), MailText.date("23 Apr 2026 14:42:00 +0000"))
+        XCTAssertEqual(String(decoding: MailText.quotedPrintable(Data("a=\r\nb=3D=\nc".utf8)), as: UTF8.self), "ab=c")
+    }
+
+    func testAddressLists() {
+        let list = Address.list("\"Park, Elena\" <elena@atlas.example>, robin@studio.example, Team: a@b.example (Al), Bo <bo@b.example>;")
+        XCTAssertEqual(list.map(\.email), ["elena@atlas.example", "robin@studio.example", "a@b.example", "bo@b.example"])
+        XCTAssertEqual(list[0].name, "Park, Elena")
+        XCTAssertEqual(Address.list(Outgoing.join(list)), list)
+        XCTAssertFalse(Address(email: "x@y.example\r\nBcc: z@y.example").isValid)
+    }
+
+    func testBodyStructureNumbersNestedParts() {
+        let line = #"(((("text" "plain" ("charset" "utf-8") NIL NIL "7bit" 5 1)("text" "html" NIL NIL NIL "base64" 9 1) "alternative")("image" "png" ("name" "a.png") "<pic@x>" NIL "base64" 88 NIL ("inline" ("filename" "a.png"))) "related")("application" "pdf" NIL NIL NIL "base64" 99 NIL ("attachment" ("filename" "b.pdf"))) "mixed")"#
+        let value = IMAPValue.parse([(Data(line.utf8), nil)])[0]
+        let structure = BodyStructure(value)
+        XCTAssertEqual(structure.texts.map(\.section), ["1.1.1", "1.1.2"])
+        XCTAssertEqual(structure.parts.map(\.section), ["1.2", "2"])
+        XCTAssertEqual(structure.parts[0].contentID, "pic@x")
+    }
+
+    func testDesignedMailCannotLoadAnythingUntilAllowed() {
+        let html = #"<base href="https://t.example/"><link rel=stylesheet href=//t.example/a.css><script>x()</script><iframe src=x></iframe><img src="https://t.example/p.gif"><img src="cid:pic@x">"#
+        XCTAssertTrue(HTMLText.hasRemoteImages(html))
+        XCTAssertFalse(HTMLText.hasRemoteImages("<img src=\"cid:a\"><a href=\"https://a.example\">x</a>"))
+        let page = HTMLText.page(html, images: false, inline: ["pic@x": "data:image/png;base64,AA"])
+        XCTAssertTrue(page.contains("img-src data:;"))
+        for tag in ["<base", "<link", "<script", "<iframe"] { XCTAssertFalse(page.contains(tag), tag) }
+        XCTAssertTrue(page.contains("src=\"data:image/png;base64,AA\""))
+        XCTAssertEqual(HTMLText.plain("<style>p{}</style><p>One &amp; two</p><p>Three&#8217;s<br>four</p>"), "One & two\n\nThree’s\nfour")
+    }
+
+    func testOutgoingMessageKeepsBccPrivateAndBlocksHeaderInjection() throws {
+        var draft = Draft()
+        draft.to = "Jörg <jo@b.example>"
+        draft.bcc = "secret@b.example"
+        draft.subject = "Grüße\r\nX-Evil: yes"
+        draft.body = "Hi — ok\n.\n> old\nhttps://a.example/x."
+        let message = try Outgoing.message(draft, from: Address(name: "Robin", email: "robin@studio.example"))
+        let text = String(decoding: message.data, as: UTF8.self)
+        XCTAssertFalse(text.contains("secret"))
+        XCTAssertTrue(String(decoding: message.copy, as: UTF8.self).contains("secret"))
+        XCTAssertEqual(message.recipients, ["jo@b.example", "secret@b.example"])
+        XCTAssertFalse(text.contains("\r\nX-Evil"))
+        XCTAssertTrue(text.contains("text/plain") && text.contains("text/html"))
+        XCTAssertTrue(Outgoing.html(draft.body).contains("<a href=\"https://a.example/x\">"))
+        XCTAssertTrue(Outgoing.html("> old <b>").contains("old &lt;b&gt;"))
+    }
+
+    func testReviewCatchesMistakes() {
+        var draft = Draft()
+        draft.to = "elena@atlas.example, broken@"
+        draft.body = "See attached.\n\nOn Monday, X wrote:\n> hi"
+        let review = Outgoing.review(draft, newestReply: Date.now.addingTimeInterval(60))
+        XCTAssertFalse(review.blocking.isEmpty)
+        XCTAssertEqual(review.warnings.count, 3)
+        draft.to = "elena@atlas.example"
+        draft.subject = "Hi"
+        draft.body = "Thanks\n> attached"
+        XCTAssertEqual(Outgoing.review(draft, newestReply: nil), .init())
+        XCTAssertFalse(Outgoing.review(Draft(), newestReply: nil).blocking.isEmpty)
+    }
+
+    func testReplyAllLeavesYouOutAndHonorsReplyTo() throws {
+        let message = try XCTUnwrap(SampleMail().threads.first?.messages.first)
+        var content = MessageContent()
+        content.subject = "RE: Fwd: Plan"
+        content.messageID = "m2@x"
+        content.references = ["m1@x"]
+        content.replyTo = [Address(email: "list@b.example")]
+        content.to = [Address(email: "Robin@studio.example"), Address(email: "c@b.example")]
+        content.text = "Line"
+        let draft = Outgoing.draft(.replyAll, to: message, content: content, own: "robin@studio.example")
+        XCTAssertEqual([draft.to, draft.cc, draft.subject], ["list@b.example", "c@b.example", "Re: Plan"])
+        XCTAssertEqual(draft.references, ["m1@x", "m2@x"])
+        XCTAssertTrue(draft.body.hasSuffix("> Line"))
+        XCTAssertTrue(draft.isBlank == false)
+    }
+
+    static let invitation = """
+    BEGIN:VCALENDAR\r
+    METHOD:REQUEST\r
+    BEGIN:VTIMEZONE\r
+    TZID:Eastern Standard Time\r
+    END:VTIMEZONE\r
+    BEGIN:VEVENT\r
+    UID:meet-1\r
+    SEQUENCE:2\r
+    SUMMARY:Plan\\, review\r
+    DTSTART;TZID="Eastern Standard Time":20260601T093000\r
+    DTEND;TZID="Eastern Standard Time":20260601T100000\r
+    ORGANIZER;CN=Robin:mailto:robin@studio.example\r
+    ATTENDEE;CN="Robin; D";PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:Robin@studio\r
+     .example\r
+    ATTENDEE:mailto:elena@atlas.example\r
+    END:VEVENT\r
+    END:VCALENDAR\r
+    """
+
+    func testInvitationAnswersKeepTheMeetingAndOnlyChangeYou() throws {
+        let invitation = try XCTUnwrap(Invitation(Self.invitation))
+        XCTAssertTrue(invitation.isRequest)
+        XCTAssertEqual(invitation.title, "Plan, review")
+        XCTAssertEqual(invitation.guests, 2)
+        XCTAssertEqual(invitation.start, MailText.date("1 Jun 2026 13:30:00 +0000"))
+        let stored = invitation.stored(own: "robin@studio.example", answer: .accept, existing: nil)
+        XCTAssertFalse(stored.contains("METHOD"))
+        XCTAssertTrue(stored.contains("ATTENDEE;PARTSTAT=ACCEPTED:mailto:robin@studio.example"))
+        XCTAssertTrue(stored.contains("ATTENDEE:mailto:elena@atlas.example"))
+        XCTAssertFalse(stored.contains("NEEDS-ACTION"))
+        XCTAssertTrue(stored.contains("ORGANIZER;CN=Robin;SCHEDULE-AGENT=CLIENT:mailto:"))
+        let reply = invitation.reply(own: "robin@studio.example", answer: .decline)
+        XCTAssertTrue(reply.contains("METHOD:REPLY") && reply.contains("PARTSTAT=DECLINED") && reply.contains("SEQUENCE:2"))
+        XCTAssertFalse(reply.contains("elena"))
+    }
+
+    func testOneChangedMeetingDoesNotReplaceItsSeries() throws {
+        let series = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        let one = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20260601T093000Z\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        let invitation = try XCTUnwrap(Invitation(one))
+        let first = invitation.stored(own: "a@b.example", answer: .accept, existing: series)
+        XCTAssertTrue(first.contains("RRULE:FREQ=WEEKLY") && first.contains("Moved"))
+        let second = invitation.stored(own: "a@b.example", answer: .decline, existing: first)
+        XCTAssertEqual(second.components(separatedBy: "BEGIN:VEVENT").count, 3)
+    }
+}

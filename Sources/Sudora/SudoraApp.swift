@@ -33,9 +33,16 @@ import SwiftUI
         }
         .defaultSize(width: 1230, height: 820)
         .commands {
+            CommandGroup(replacing: .newItem) {}
             CommandMenu("Mail") {
                 MailActionItems(mail: appDelegate.mail)
             }
         }
+
+        WindowGroup("New message", id: "compose", for: UUID.self) { $id in
+            if let id { ComposeWindow(id: id, mail: appDelegate.mail) }
+        }
+        .defaultSize(width: 720, height: 640)
+        .restorationBehavior(.disabled)
     }
 }

@@ -5,7 +5,9 @@
 - Keep the codebase small. Look for code to delete as actively as you look for code to write.
 - Sudora has no third-party dependencies. Get explicit user approval before adding any dependency, including build or test tooling.
 - Express behavior through code and tests. Only add code comments that cite a specific external source.
-- Keep disk access, networking, parsing and model work off the UI thread. Test changes to inbox behavior with `swift test`.
+- Keep disk access, networking, parsing and model work off the UI thread. Test changes with `swift test` in all three builds: set `SUDORA_STAGE` to `reading`, `testing` and `full`.
+- Code that changes or sends mail goes inside `#if CHANGES`, so the `reading` build can’t contain it. Limits for the `testing` build live in `Stage.swift`.
+- Never put real mail, addresses or passwords in code, tests, logs or commits.
 
 ## Product rules
 
@@ -13,6 +15,9 @@
 - Keep the interface a standard email interface, in the family of Superhuman, Mutt, Thunderbird and Outlook. Use plain, conventional email wording. No AI marketing language.
 - Be opinionated. Offer one workflow instead of settings that accommodate others.
 - AI is built in, with no on/off switch. Set minimum requirements instead: Apple silicon and the ability to run local models with MLX.
+- The first version has no models. It records decisions on the Mac so later models have something to learn from.
+- Newest mail is on top. There is no other sorting.
+- A message is marked read when it’s entered, and U overrides that. Changes reach the server only through **$** and a final confirmation. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.
 
 ## Color palette

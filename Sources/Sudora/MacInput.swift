@@ -10,6 +10,7 @@ import SudoraCore
     private var rowID: String?
     private var landing: (id: String, target: Landing)?
     private var refreshPending = false
+    private var held: String?
 
     @Published private(set) var moreAbove = false
     @Published private(set) var moreBelow = false
@@ -58,6 +59,14 @@ import SudoraCore
         refreshSoon()
     }
 
+    func hold(_ id: String) { held = id }
+
+    func release(_ id: String) {
+        guard held == id else { return }
+        held = nil
+        refreshSoon()
+    }
+
     private func geometry() -> Geometry? {
         guard let scrollView, let document = scrollView.documentView,
               let row, row.window != nil, row.enclosingScrollView === scrollView else { return nil }
@@ -80,6 +89,10 @@ import SudoraCore
         guard let g = geometry() else { return }
         if let request = landing {
             guard request.id == rowID else { return }
+            if held == request.id {
+                scroll(to: g.message.minY)
+                return
+            }
             landing = nil
             let lowerEdge = g.message.maxY - g.viewport.height
             switch request.target {
@@ -174,10 +187,9 @@ private extension MailKey {
         case 116: key = "Page Up"
         case 53: key = "Esc"
         case 49: key = "Space"
-        case 29 where flags.contains(.command) && flags.contains(.shift): key = "0"
         default:
-            if event.characters == "?", flags.intersection([.command, .option]).isEmpty {
-                self.init("?")
+            if let symbol = event.characters, "?$/[]".contains(symbol), symbol.count == 1, flags.intersection([.command, .option]).isEmpty {
+                self.init(symbol)
                 return
             }
             guard let letter = event.charactersIgnoringModifiers, letter.count == 1 else { return nil }
@@ -214,7 +226,7 @@ struct MailKeys: NSViewRepresentable {
 
         private func consume(_ event: NSEvent) -> Bool {
             guard let mail, let window, window.isKeyWindow, window === event.window,
-                  window.attachedSheet == nil, mail.panel == nil, !mail.confirmReset,
+                  window.attachedSheet == nil, !mail.isModal,
                   NSApp.modalWindow == nil else { return false }
             if let editor = window.firstResponder as? NSTextView,
                editor.isEditable || editor.hasMarkedText() { return false }

@@ -1,22 +1,14 @@
 import SwiftUI
 import SudoraCore
 
-private enum SampleDate {
-    static func formatter(_ format: String) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = format
-        return formatter
-    }
-    static let day = formatter("yyyy-MM-dd")
-    static let clock = formatter("h:mm a")
-    static let date = formatter("MMM d")
+enum MailDate {
     static func label(_ value: Date, expanded: Bool = false) -> String {
-        let time = clock.string(from: value)
-        if day.string(from: value) == "2026-04-23" { return time }
-        let stamp = date.string(from: value)
-        return expanded ? stamp + "  ·  " + time : stamp
+        let time = value.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(value) { return time }
+        let sameYear = Calendar.current.isDate(value, equalTo: .now, toGranularity: .year)
+        let day = sameYear ? value.formatted(.dateTime.month(.abbreviated).day())
+            : value.formatted(.dateTime.month(.abbreviated).day().year())
+        return expanded ? day + "  ·  " + time : day
     }
 }
 
@@ -26,46 +18,73 @@ private struct Initials: View {
 
     var body: some View {
         let letters = name.split(separator: " ").prefix(2).compactMap(\.first)
-        let inks: [Color] = [.teal, .indigo, .brown, .purple, .blue]
+        let inks: [Color] = [.deepTurquoise, .violet, .ink, .rose]
         let ink = inks[name.utf8.reduce(0) { $0 + Int($1) } % inks.count]
         Text(String(letters).uppercased())
             .font(.system(size: size * 0.34, weight: .semibold, design: .rounded))
             .foregroundStyle(ink)
             .frame(width: size, height: size)
-            .background(ink.opacity(0.13), in: Circle())
+            .background(ink.opacity(0.12), in: Circle())
             .accessibilityHidden(true)
     }
 }
 
 struct UnreadDot: View {
-    var onBlue = false
+    var selected = false
 
     var body: some View {
-        Circle().fill(onBlue ? Color.white : Color.blue).frame(width: 8, height: 8)
+        Circle().fill(selected ? Color.ink : Color.deepTurquoise).frame(width: 8, height: 8)
             .accessibilityLabel("Unread")
+    }
+}
+
+struct QueuedMark: View {
+    let move: Move?
+    let unread: Bool
+
+    var body: some View {
+        let (symbol, text, fill, ink): (String, String, Color, Color) = switch move {
+        case .archive: ("archivebox.fill", "Archive", .violet, .white)
+        case .delete: ("trash.fill", "Delete", .rose, .white)
+        case nil: (unread ? "envelope.badge.fill" : "envelope.open.fill", "", .amber, .ink)
+        }
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            if !text.isEmpty { Text(text) }
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(ink)
+        .padding(.horizontal, 6).frame(height: 17)
+        .background(fill, in: Capsule())
+        .fixedSize()
+        .help("Waiting to be saved to the mail server. Press $ to review.")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Not saved yet: " + (text.isEmpty ? unread ? "unread" : "read" : text.lowercased()))
     }
 }
 
 private struct Indicators: View {
     let messages: [MailMessage]
-    var onBlue = false
-
-    private var ink: Color {
-        onBlue ? .white : .blue
-    }
+    var selected = false
 
     var body: some View {
+        let ink = selected ? Color.ink : Color.deepTurquoise
+        if messages.contains(where: \.hasAttachments) {
+            Image(systemName: "paperclip").font(.caption).foregroundStyle(ink).accessibilityLabel("Has attachments")
+        }
         if messages.contains(where: \.tagged) {
-            Image(systemName: "tag.fill").font(.caption).foregroundStyle(ink)
-                .accessibilityLabel("Tagged")
+            Image(systemName: "tag.fill").font(.caption).foregroundStyle(ink).accessibilityLabel("Tagged")
         }
         let fresh = messages.filter(\.isNew).count
         if fresh > 0 {
             Text(fresh > 1 ? "\(fresh) new" : "New").font(.caption.weight(.semibold))
                 .foregroundStyle(ink).padding(.horizontal, 6).padding(.vertical, 2)
-                .background(ink.opacity(onBlue ? 0.21 : 0.11), in: Capsule())
+                .background(selected ? Color.white.opacity(0.5) : Color.paleTurquoise.opacity(0.6), in: Capsule())
         }
-        if messages.contains(where: \.unread) { UnreadDot(onBlue: onBlue) }
+        if let waiting = messages.first(where: { $0.move != nil }) ?? messages.first(where: \.queued) {
+            QueuedMark(move: waiting.move, unread: waiting.unread)
+        }
+        if messages.contains(where: \.unread) { UnreadDot(selected: selected) }
     }
 }
 
@@ -76,7 +95,7 @@ struct ThreadRow: View {
 
     var body: some View {
         let latest = thread.messages[0]
-        let detail = selected ? Color.white.opacity(0.91) : Color.secondary
+        let detail = selected ? Color.ink.opacity(0.85) : Color.secondary
         HStack(alignment: .top, spacing: 10) {
             Initials(name: latest.name, size: 34)
                 .background(selected ? Color.white : Color.clear, in: Circle())
@@ -85,33 +104,33 @@ struct ThreadRow: View {
                     Text(latest.sent ? "Me" : latest.name)
                         .font(.system(size: 14, weight: .semibold))
                     Spacer(minLength: 1)
-                    Indicators(messages: thread.messages, onBlue: selected)
-                    Text(SampleDate.label(latest.date))
+                    Indicators(messages: thread.messages, selected: selected)
+                    Text(MailDate.label(latest.date))
                         .font(.caption).foregroundStyle(detail).layoutPriority(1)
                 }
                 HStack(spacing: 5) {
                     Text(thread.subject)
                         .font(.system(size: 13, weight: thread.messages.contains(where: \.unread) ? .semibold : .regular))
+                        .strikethrough(thread.move == .delete)
                     if thread.messages.count > 1 {
                         Text(thread.messages.count.description)
                             .font(.caption.monospacedDigit()).foregroundStyle(detail)
                             .padding(.horizontal, 5).background(detail.opacity(0.13), in: Capsule())
                     }
                 }
-                Text(latest.body.replacingOccurrences(of: "\n", with: " "))
-                    .font(.system(size: 13)).foregroundStyle(detail)
+                Text(latest.preview).font(.system(size: 13)).foregroundStyle(detail)
             }
             .lineLimit(1)
         }
-        .foregroundStyle(selected ? Color.white : Color.primary)
+        .foregroundStyle(selected ? Color.ink : Color.primary)
         .padding(.vertical, 15)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if selected {
                 RoundedRectangle(cornerRadius: 17, style: .continuous)
-                    .fill(Color.blue.gradient)
-                    .shadow(color: .blue.opacity(0.22), radius: 5, y: 2)
+                    .fill(Color.turquoise)
+                    .shadow(color: .turquoise.opacity(0.25), radius: 5, y: 2)
             } else {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color.primary.opacity(hovered ? 0.045 : 0))
@@ -125,85 +144,143 @@ struct ThreadRow: View {
     }
 }
 
+@MainActor
 struct MessageRow: View {
     let message: MailMessage
     let focused: Bool
-    let select: () -> Void
-    let evidence: () -> Void
-    let toggleRead: () -> Void
+    @ObservedObject var mail: MailStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: focused ? 18 : 7) {
-            Button(action: select) {
-                HStack(spacing: 11) {
-                    Initials(name: message.name, size: focused ? 39 : 31)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(message.sent ? "Me" : message.name)
-                                .font(.system(size: focused ? 15 : 14, weight: .semibold))
-                            Indicators(messages: [message])
-                            Spacer(minLength: 4)
-                            Text(SampleDate.label(message.date, expanded: true))
-                                .foregroundStyle(.secondary).font(.callout)
-                        }
-                        HStack(spacing: 8) {
-                            if focused {
-                                Text(message.address).textSelection(.disabled)
-                            } else {
-                                Text(message.body.replacingOccurrences(of: "\n", with: " "))
-                            }
-                            if let guess = message.guess {
-                                Text(guess.app == "Unknown" ? "Unknown app" : guess.confidence + " · " + guess.app)
-                                    .font(.caption).layoutPriority(1)
-                                    .help(guess.evidence)
-                            }
-                        }
-                        .foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    if !focused {
-                        Image(systemName: "chevron.right")
-                            .font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(focused ? .isSelected : [])
-            if focused {
-                Text(message.body)
-                    .font(.system(size: 16))
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 675, alignment: .leading)
-                    .padding(.leading, 50)
-                if message.guess != nil {
-                    HStack(spacing: 16) {
-                        Button(action: evidence) {
-                            Label("Sending app evidence", systemImage: "info.circle")
-                        }
-                        Button(action: toggleRead) {
-                            Label(message.unread ? "Mark read" : "Mark unread",
-                                  systemImage: message.unread ? "envelope.open" : "envelope")
-                        }
-                        .help("Toggle read status in place (M)")
-                    }
-                    .font(.callout)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 50)
-                }
-            }
+            Button { mail.selectMessage(message.id) } label: { header }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(focused ? .isSelected : [])
+            if focused { details.padding(.leading, 50) }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, focused ? 24 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
-            if focused {
-                Rectangle().fill(Color.blue).frame(width: 3).padding(.vertical, 12)
-            }
+            if focused { Rectangle().fill(Color.turquoise).frame(width: 3).padding(.vertical, 12) }
         }
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 11) {
+            Initials(name: message.name, size: focused ? 39 : 31)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(message.sent ? "Me" : message.name)
+                        .font(.system(size: focused ? 15 : 14, weight: .semibold))
+                    Indicators(messages: [message])
+                    Spacer(minLength: 4)
+                    Text(MailDate.label(message.date, expanded: true))
+                        .foregroundStyle(.secondary).font(.callout)
+                }
+                HStack(spacing: 8) {
+                    Text(focused ? recipients : message.preview)
+                    if let guess = message.guess, guess.app != "Unknown" {
+                        Text(guess.confidence + " · " + guess.app)
+                            .font(.caption).layoutPriority(1)
+                            .help(guess.evidence)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            if !focused {
+                Image(systemName: "chevron.right")
+                    .font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var recipients: String {
+        guard let content = mail.contents[message.id] else { return message.address }
+        let people = (content.to + content.cc).map(\.label)
+        return people.isEmpty ? message.address : message.address + "  →  " + people.joined(separator: ", ")
+    }
+
+    @ViewBuilder private var details: some View {
+        if let content = mail.contents[message.id] {
+            if let invitation = mail.invitation(message.id) { InvitationCard(invitation: invitation, mail: mail) }
+            if mail.enabled(.images) {
+                HStack(spacing: 10) {
+                    Image(systemName: "photo").accessibilityHidden(true)
+                    Text("Images from the internet are blocked.")
+                    Button("Load images (V)") { mail.perform(.images) }.buttonStyle(.link)
+                }
+                .font(.callout).foregroundStyle(.secondary)
+            }
+            MailBody(id: message.id, content: content, images: mail.imagesAllowed.contains(message.id),
+                     inline: mail.inline[message.id] ?? [:]) {
+                mail.reader.release(message.id)
+            } mailto: { mail.write(to: $0) }
+            if !content.attachments.isEmpty { attachments(content.attachments) }
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private func attachments(_ parts: [MessagePart]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(parts) { part in
+                HStack(spacing: 8) {
+                    Button { mail.open(part, of: message) } label: {
+                        Label(part.name, systemImage: "paperclip").lineLimit(1)
+                    }
+                    .help("Open \(part.name)")
+                    let bytes = part.encoding.lowercased() == "base64" ? part.size / 4 * 3 : part.size
+                    Text(Int64(bytes).formatted(.byteCount(style: .file)))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Save to Downloads") { mail.open(part, of: message, saving: true) }
+                        .buttonStyle(.link)
+                }
+            }
+        }
+        .font(.callout)
+    }
+}
+
+@MainActor
+private struct InvitationCard: View {
+    let invitation: Invitation
+    @ObservedObject var mail: MailStore
+
+    private var time: String {
+        guard let start = invitation.start else { return "Time not given" }
+        if invitation.allDay { return start.formatted(date: .complete, time: .omitted) }
+        guard let end = invitation.end, end > start else { return start.formatted(date: .complete, time: .shortened) }
+        let sameDay = Calendar.current.isDate(start, inSameDayAs: end)
+        return start.formatted(date: .complete, time: .shortened) + " – "
+            + end.formatted(date: sameDay ? .omitted : .complete, time: .shortened)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(invitation.title, systemImage: invitation.isCancelled ? "calendar.badge.minus" : "calendar")
+                .font(.headline)
+            Text(time + (invitation.repeats ? "  ·  Repeats" : ""))
+            if !invitation.place.isEmpty { Text(invitation.place).foregroundStyle(.secondary).textSelection(.enabled) }
+            if let organizer = invitation.organizer {
+                Text("From \(organizer.label)  ·  \(invitation.guests) \(invitation.guests == 1 ? "guest" : "guests")").foregroundStyle(.secondary)
+            }
+            if let note = invitation.zoneNote { Label(note, systemImage: "exclamationmark.triangle").font(.callout) }
+            if invitation.isCancelled {
+                Text("This meeting was cancelled.").fontWeight(.medium)
+            } else if invitation.isRequest {
+                HStack(spacing: 10) {
+                    Button("Accept") { mail.perform(.accept) }.buttonStyle(.borderedProminent).tint(.deepTurquoise)
+                        .disabled(!mail.canPerform(.accept))
+                    Button("Decline") { mail.perform(.decline) }.disabled(!mail.canPerform(.decline))
+                }
+                .padding(.top, 3)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(Color.paleTurquoise.opacity(0.4), in: RoundedRectangle(cornerRadius: 14))
     }
 }

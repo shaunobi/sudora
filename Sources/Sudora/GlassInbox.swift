@@ -2,7 +2,7 @@ import SwiftUI
 import SudoraCore
 
 extension InboxScreen {
-    func glassWorkspace(_ inbox: Inbox) -> some View {
+    func glassWorkspace(_ inbox: Inbox?) -> some View {
         GeometryReader { bounds in
             let inset: CGFloat = 17
             let width = min(430, max(300, (bounds.size.width - 3 * inset) * 0.315))
@@ -15,16 +15,18 @@ extension InboxScreen {
                         .glassEffect(.regular, in: .rect(cornerRadius: 24))
 
                     VStack(spacing: 0) {
-                        GlassSubject(inbox: inbox, mail: mail)
-                            .padding(.horizontal, 22)
-                            .frame(height: 74)
+                        if let inbox {
+                            GlassSubject(inbox: inbox, mail: mail)
+                                .padding(.horizontal, 22)
+                                .frame(height: 74)
 
-                        messages(inbox)
-                            .background(Color.white)
+                            messages(inbox)
+                                .background(Color.white)
 
-                        GlassActions(inbox: inbox, mail: mail, reader: mail.reader)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 13)
+                            GlassActions(inbox: inbox, mail: mail, reader: mail.reader)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 13)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.white.opacity(0.76))
@@ -34,7 +36,7 @@ extension InboxScreen {
                             .strokeBorder(.white.opacity(0.62))
                             .allowsHitTesting(false)
                     }
-                    .shadow(color: .indigo.opacity(0.09), radius: 12, y: 5)
+                    .shadow(color: .ink.opacity(0.08), radius: 12, y: 5)
                 }
                 shortcuts(inbox)
                     .glassEffect(.regular, in: .capsule)
@@ -44,7 +46,6 @@ extension InboxScreen {
             .padding(.bottom, 12)
             .background(GlassBackdrop().ignoresSafeArea())
         }
-        .preferredColorScheme(.light)
     }
 }
 
@@ -53,22 +54,15 @@ private struct GlassBackdrop: View {
 
     var body: some View {
         if reduceTransparency {
-            Color(red: 0.90, green: 0.94, blue: 1)
+            Color.paleTurquoise
         } else {
-            LinearGradient(colors: [
-                Color(red: 1, green: 0.79, blue: 0.79),
-                Color(red: 0.73, green: 0.68, blue: 1),
-                Color(red: 0.48, green: 0.60, blue: 1),
-                Color(red: 0.17, green: 0.69, blue: 1)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay {
-                RadialGradient(colors: [.cyan.opacity(0.96), .white.opacity(0.38), .clear],
-                               center: .bottomLeading, startRadius: 20, endRadius: 610)
-            }
-            .overlay {
-                RadialGradient(colors: [.white.opacity(0.93), .cyan.opacity(0.48), .clear],
-                               center: .topTrailing, startRadius: 0, endRadius: 590)
-            }
+            LinearGradient(colors: [.white, .paleTurquoise.opacity(0.45), .paleTurquoise.opacity(0.7), Color(white: 0.97)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .background(.white)
+                .overlay {
+                    RadialGradient(colors: [.turquoise.opacity(0.22), .clear],
+                                   center: .bottomLeading, startRadius: 20, endRadius: 610)
+                }
         }
     }
 }
@@ -90,7 +84,7 @@ private struct GlassSubject: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 icon(.tag, inbox.message.tagged ? "tag.fill" : "tag")
-                icon(.toggleRead, inbox.message.unread ? "envelope.open" : "envelope")
+                icon(.toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
                 Divider().frame(height: 18)
                 Text("\(ordinal) of \(messages.count)")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
@@ -128,7 +122,7 @@ private struct GlassActions: View {
         if reader.moreBelow { return "Read more" }
         if !inbox.canStep(.forward) { return "End" }
         if context { return "Newer reply" }
-        return walk ? "Continue" : "Next new"
+        return inbox.nextIsNew ? "Next new" : "Next"
     }
 
     var body: some View {
@@ -202,21 +196,24 @@ private struct GlassActions: View {
         .buttonStyle(.glass)
     }
 
-    @ViewBuilder private var decisions: some View {
-        if inbox.message.sent {
-            Text("Sent message").foregroundStyle(.secondary)
-        } else {
-            let advance = (walk || context) ? inbox.canStep(.forward) :
-                inbox.newCount > (inbox.message.isNew ? 1 : 0)
-            HStack(spacing: 9) {
-                Button(advance ? "Unread & next" : "Keep unread") { mail.perform(.unreadNext) }
-                    .buttonStyle(.glass)
-                    .help(MailAction.unreadNext.hint)
-                Button(advance ? "Read & next" : "Mark read") { mail.perform(.readNext) }
-                    .buttonStyle(.glassProminent)
-                    .tint(.blue)
-                    .help(MailAction.readNext.hint)
-            }
+    private var decisions: some View {
+        HStack(spacing: 9) {
+            button(.archive, inbox.thread.move == .archive ? "Keep in folder" : "Archive", "archivebox")
+            button(.delete, inbox.thread.move == .delete ? "Don’t delete" : "Delete", "trash")
+            button(.toggleRead, inbox.message.unread ? "Mark read" : "Mark unread",
+                   inbox.message.unread ? "envelope.open" : "envelope.badge")
+            Button { mail.perform(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                .buttonStyle(.glassProminent)
+                .tint(.deepTurquoise)
+                .disabled(!mail.canPerform(.reply))
+                .help(MailAction.reply.hint)
         }
+    }
+
+    private func button(_ action: MailAction, _ name: String, _ symbol: String) -> some View {
+        Button { mail.perform(action) } label: { Label(name, systemImage: symbol) }
+            .buttonStyle(.glass)
+            .disabled(!mail.canPerform(action))
+            .help(action.hint)
     }
 }
