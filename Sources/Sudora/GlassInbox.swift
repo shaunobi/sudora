@@ -144,7 +144,7 @@ private struct GlassActions: View {
                         Text("\(inbox.thread.messages.count) in thread").foregroundStyle(.secondary)
                     } else {
                         Button { mail.perform(.startTriage) } label: {
-                            Label("\(inbox.newCount) new left", systemImage: "sparkle")
+                            Text("\(inbox.newCount) new left")
                         }
                         .buttonStyle(.plain)
                         .disabled(inbox.newCount == 0)

@@ -32,4 +32,4 @@ Sudora restores flags from `~/Library/Application Support/Sudora/sample-decision
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
 - Keep scheduling and shared availability in Calendar.
-- Compare Kev, Laya and future models on the same real decisions, separate from sample data. Give each model only the context available before the action. Match predictions by decision ID and model version.
+- Predict decisions with a System 1 model, one that makes fast, intuitive judgments. Kev and Laya are two examples. Compare them and future models on the same real decisions, separate from sample data. Give each model only the context available before the action. Match predictions by decision ID and model version.
