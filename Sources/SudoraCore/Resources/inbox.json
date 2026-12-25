@@ -1,0 +1,584 @@
+[
+  {
+    "id": "timeline",
+    "subject": "Design review moved to Thursday",
+    "messages": [
+      {
+        "id": "timeline-1",
+        "name": "Elena Park",
+        "address": "elena@atlas.example",
+        "date": "2026-04-23T10:42:00Z",
+        "body": "We’ve moved the design review to Thursday afternoon. Does 2:30 still work for you?\n\nI’ll walk through the revised layouts first. We can spend the rest of the hour on the decisions we need from the team.\n\nElena",
+        "isNew": true,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      },
+      {
+        "id": "timeline-2",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-22T14:10:00Z",
+        "body": "I’m tied up Friday. Is there an opening on Thursday?",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      },
+      {
+        "id": "timeline-3",
+        "name": "Elena Park",
+        "address": "elena@atlas.example",
+        "date": "2026-04-22T12:16:00Z",
+        "body": "Can you join us Friday for the review? The team has the updated drawings ready.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      }
+    ]
+  },
+  {
+    "id": "forecast",
+    "subject": "Q2 forecast numbers",
+    "messages": [
+      {
+        "id": "forecast-1",
+        "name": "Noah Cooper",
+        "address": "noah@studio.example",
+        "date": "2026-04-23T10:18:00Z",
+        "body": "The revised numbers are in. We’re about 4% under the original estimate for April.\n\nI’ve double-checked the head count and it looks like most of the difference comes from the later start in Salem. Can we talk through it this afternoon?\n\nNoah",
+        "isNew": true,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      },
+      {
+        "id": "forecast-2",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-23T07:01:00Z",
+        "body": "Can you separate the Salem work from the rest of the forecast?",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      },
+      {
+        "id": "forecast-3",
+        "name": "Noah Cooper",
+        "address": "noah@studio.example",
+        "date": "2026-04-22T15:34:00Z",
+        "body": "I have a first pass ready for April. We’re waiting on two more quotes from the Salem team.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      },
+      {
+        "id": "forecast-4",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-21T11:00:00Z",
+        "body": "Could you put a forecast together before our Thursday call?",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "visit",
+    "subject": "Friday site visit",
+    "messages": [
+      {
+        "id": "visit-1",
+        "name": "Miles Lewis",
+        "address": "miles@studio.example",
+        "date": "2026-04-23T10:04:00Z",
+        "body": "The loading bay is free after lunch. I’ll meet everyone at the south entrance at 1:45.\n\nMiles",
+        "isNew": true,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Apple Mail (2.3826.700.85.1.1)"
+        },
+        "html": ""
+      },
+      {
+        "id": "visit-2",
+        "name": "Evan Mitchell",
+        "address": "evan@juniper.example",
+        "date": "2026-04-23T08:12:00Z",
+        "body": "Hi Robin,\n\nCould you send me the final visitor list by noon today? The front desk needs a little time to print badges before we arrive tomorrow.\n\nI’m planning to start at Juniper at 9:00, then head over to Willow after lunch. Can you check with Miles that the loading bay will be free?\n\nThanks,\nEvan",
+        "isNew": true,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Microsoft Outlook 16.0"
+        },
+        "html": ""
+      },
+      {
+        "id": "visit-3",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-22T16:35:00Z",
+        "body": "Both stops work for me. I’ll check with our team and get you a head count in the morning.",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      },
+      {
+        "id": "visit-4",
+        "name": "Evan Mitchell",
+        "address": "evan@juniper.example",
+        "date": "2026-04-22T15:21:00Z",
+        "body": "Could we visit both sites on Friday? It would save the folks from Portland a second trip.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "iPhone Mail (22F76)"
+        },
+        "html": ""
+      },
+      {
+        "id": "visit-5",
+        "name": "Lena Brooks",
+        "address": "lena@juniper.example",
+        "date": "2026-04-21T09:30:00Z",
+        "body": "There’s an opening for a walkthrough on Friday. Let me know if I should hold it for the group.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Microsoft Outlook 16.0"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "research",
+    "subject": "Notes from the field interviews",
+    "messages": [
+      {
+        "id": "research-1",
+        "name": "Maya Chen",
+        "address": "maya@fieldwork.example",
+        "date": "2026-04-23T09:26:00Z",
+        "body": "Three patterns came up in the interviews. I’ve pulled together the details below so you can review them ahead of the planning call.\n\nThe arrival list\n\nEvery person we interviewed starts with the same task. They look for everyone expected to arrive that morning. The front desk prints this list and the floor supervisor keeps a copy open on a tablet.\n\nWhen we sat with the supervisor, we watched her switch between three different views just to find one name. A single list with arrival times would cover most of the work.\n\nChanges during a shift\n\nIf a driver is running late, the desk calls the loading bay. People know whom to call, but in two cases the bay had switched shifts. An updated arrival time in the list would have helped both teams.\n\nThe evening shift\n\nThe last ten minutes of the shift are the busiest. The desk makes a list of everyone still on site and checks it against the sign-out sheet. Both groups said that a simple count of open visits would help them catch a missed departure.\n\nWhat I’d test first\n\nGive each group one list with the name, the arrival time and the current status. Try it for a week with the morning group and ask them to walk us through the last half hour on Friday.\n\nI’ll bring my notes to the call so we can compare this with what the team in Salem told us.\n\nMaya",
+        "isNew": true,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "User-Agent": "Mozilla Thunderbird 135.0"
+        },
+        "html": ""
+      },
+      {
+        "id": "research-2",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-22T16:15:00Z",
+        "body": "Can you compare the way both shifts handle late arrivals? I’d like to know where the paper list still helps.",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      },
+      {
+        "id": "research-3",
+        "name": "Maya Chen",
+        "address": "maya@fieldwork.example",
+        "date": "2026-04-22T14:50:00Z",
+        "body": "I’m meeting the morning crew and the evening supervisor tomorrow. Are there any questions you want me to add before I go?",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "User-Agent": "Mozilla Thunderbird 135.0"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "drawings",
+    "subject": "Lobby drawings, second pass",
+    "messages": [
+      {
+        "id": "drawings-1",
+        "name": "Oliver Reed",
+        "address": "oliver@linden.example",
+        "date": "2026-04-23T08:54:00Z",
+        "body": "I’ve adjusted the west entrance to leave more clearance at the desk. Are you happy with the revised route to the elevators?\n\nOliver",
+        "isNew": true,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Apple Mail (2.3826.700.85.1.1)"
+        },
+        "html": ""
+      },
+      {
+        "id": "drawings-2",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-22T17:04:00Z",
+        "body": "Can we open up the entrance a little? I’m worried about a line forming at the door.",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "brief",
+    "subject": "Juniper project brief",
+    "messages": [
+      {
+        "id": "brief-1",
+        "name": "Lena Brooks",
+        "address": "lena@juniper.example",
+        "date": "2026-04-23T07:51:00Z",
+        "body": "One question before I share the brief. Should I include the Willow team on the same distribution list?\n\nLena",
+        "isNew": false,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Microsoft Outlook 16.0"
+        },
+        "html": ""
+      },
+      {
+        "id": "brief-2",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-22T11:15:00Z",
+        "body": "The summary looks good to me. Feel free to share it with the project leads.",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "budget",
+    "subject": "April budget close",
+    "messages": [
+      {
+        "id": "budget-1",
+        "name": "Theo Ward",
+        "address": "theo@alder.example",
+        "date": "2026-04-23T07:23:00Z",
+        "body": "All set on our end. I’ve moved the equipment order to May so it lines up with delivery.\n\nTheo",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "User-Agent": "Mutt/2.2.13 (2024-03-09)"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "checkin",
+    "subject": "Checking in on the pilot",
+    "messages": [
+      {
+        "id": "checkin-1",
+        "name": "Sofia Reyes",
+        "address": "sofia@atlas.example",
+        "date": "2026-04-22T17:39:00Z",
+        "body": "Could we spend ten minutes on the pilot during our next call? The Salem team has a few questions about the shift change.\n\nSofia",
+        "isNew": false,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "Received": "by mail.example"
+        },
+        "html": "<div>Thanks</div><blockquote><p class=\"MsoNormal\">Previous reply</p></blockquote>"
+      }
+    ]
+  },
+  {
+    "id": "calendar",
+    "subject": "Workshop room confirmed",
+    "messages": [
+      {
+        "id": "calendar-1",
+        "name": "Henry Ellis",
+        "address": "henry@fieldwork.example",
+        "date": "2026-04-22T16:48:00Z",
+        "body": "Birch is ours for the morning. It seats 24 comfortably and there’s a screen at the front of the room.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Microsoft Outlook 16.0"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "studio",
+    "subject": "Studio open house",
+    "messages": [
+      {
+        "id": "studio-1",
+        "name": "Ada Martin",
+        "address": "ada@linden.example",
+        "date": "2026-04-22T16:02:00Z",
+        "body": "Drop by if you’re in the neighborhood on Friday. We’ll have the new samples out from three until six.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "iPhone Mail (22F76)"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "contract",
+    "subject": "Extension through June",
+    "messages": [
+      {
+        "id": "contract-1",
+        "name": "Jon Hill",
+        "address": "jon@north.example",
+        "date": "2026-04-22T14:55:00Z",
+        "body": "Legal approved the extension through June. Could you confirm the billing contact before I send it over?",
+        "isNew": false,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      }
+    ]
+  },
+  {
+    "id": "parking",
+    "subject": "Visitor parking",
+    "messages": [
+      {
+        "id": "parking-1",
+        "name": "Ryan Nash",
+        "address": "ryan@juniper.example",
+        "date": "2026-04-22T13:25:00Z",
+        "body": "Visitors can park by the south entrance. The desk will validate passes on the way out.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "User-Agent": "Mozilla Thunderbird 135.0"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "coast",
+    "subject": "Photos from the coast",
+    "messages": [
+      {
+        "id": "coast-1",
+        "name": "Lily Nguyen",
+        "address": "lily@coast.example",
+        "date": "2026-04-22T12:21:00Z",
+        "body": "The light finally cleared just before dinner. I’ll bring prints when I see you next week.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Apple Mail (2.3826.700.85.1.1)"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "release",
+    "subject": "Release checklist",
+    "messages": [
+      {
+        "id": "release-1",
+        "name": "Emma Yu",
+        "address": "emma@north.example",
+        "date": "2026-04-22T10:17:00Z",
+        "body": "We’re ready for the trial. I’ve added a check for the tablet layout to the list.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Microsoft Outlook 16.0"
+        },
+        "html": ""
+      },
+      {
+        "id": "release-2",
+        "name": "Robin Davis",
+        "address": "robin@studio.example",
+        "date": "2026-04-22T08:57:00Z",
+        "body": "Can we add a quick tablet test before the trial?",
+        "isNew": false,
+        "unread": false,
+        "sent": true,
+        "headers": {},
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "agenda",
+    "subject": "Agenda for Monday",
+    "messages": [
+      {
+        "id": "agenda-1",
+        "name": "Ira Francis",
+        "address": "ira@coast.example",
+        "date": "2026-04-22T09:45:00Z",
+        "body": "Let’s start with the staffing plan and finish with the walkthrough. Does that work for you?",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "Received": "by mail.example"
+        },
+        "html": "<div>Thanks</div><blockquote><p class=\"MsoNormal\">Previous reply</p></blockquote>"
+      }
+    ]
+  },
+  {
+    "id": "lunch",
+    "subject": "Lunch near the office",
+    "messages": [
+      {
+        "id": "lunch-1",
+        "name": "Alex Ortiz",
+        "address": "alex@alder.example",
+        "date": "2026-04-21T16:00:00Z",
+        "body": "The little place by the station takes reservations. Shall I get a table for four?",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Apple Mail (2.3826.700.85.1.1)"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "training",
+    "subject": "Training schedule",
+    "messages": [
+      {
+        "id": "training-1",
+        "name": "Jamie Cole",
+        "address": "jamie@studio.example",
+        "date": "2026-04-21T14:18:00Z",
+        "body": "Here’s the schedule we discussed. I can cover the first week if Miles takes the second.",
+        "isNew": false,
+        "unread": true,
+        "sent": false,
+        "headers": {
+          "User-Agent": "Mozilla Thunderbird 135.0"
+        },
+        "html": ""
+      },
+      {
+        "id": "training-2",
+        "name": "Miles Lewis",
+        "address": "miles@studio.example",
+        "date": "2026-04-21T10:10:00Z",
+        "body": "Are you free to run training in May? I can handle the second week, but I’m in Salem for the first five days.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Apple Mail (2.3826.700.85.1.1)"
+        },
+        "html": ""
+      }
+    ]
+  },
+  {
+    "id": "feedback",
+    "subject": "Feedback from the desk team",
+    "messages": [
+      {
+        "id": "feedback-1",
+        "name": "Sara Rose",
+        "address": "sara@fieldwork.example",
+        "date": "2026-04-21T11:34:00Z",
+        "body": "The new guest list has been working well so far. Thanks for getting it out before the busy season.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      },
+      {
+        "id": "feedback-2",
+        "name": "Henry Ellis",
+        "address": "henry@fieldwork.example",
+        "date": "2026-04-21T09:26:00Z",
+        "body": "I tried the new view at the front desk this morning. We can see everyone who’s still expected without checking two separate lists.",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "X-Mailer": "Microsoft Outlook 16.0"
+        },
+        "html": ""
+      },
+      {
+        "id": "feedback-3",
+        "name": "Sara Rose",
+        "address": "sara@fieldwork.example",
+        "date": "2026-04-21T08:15:00Z",
+        "body": "Hi Robin,\n\nCould we put the scheduled arrival time next to each name on the guest list? Right now the morning crew has to check the calendar every time someone walks in.\n\nHenry is covering the desk until lunch today. He can try it with the first group of visitors and let us know how it goes.\n\nThanks,\nSara",
+        "isNew": false,
+        "unread": false,
+        "sent": false,
+        "headers": {
+          "Received": "by smtp.gmail.com"
+        },
+        "html": "<div dir=\"ltr\"><div class=\"gmail_default\">Hello</div></div>"
+      }
+    ]
+  }
+]

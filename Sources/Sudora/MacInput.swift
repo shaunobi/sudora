@@ -1,0 +1,238 @@
+import AppKit
+import SwiftUI
+import SudoraCore
+
+@MainActor final class ScrollHandle: NSObject, ObservableObject {
+    enum Landing { case top, bottom, saved(CGFloat) }
+
+    private weak var scrollView: NSScrollView?
+    private weak var row: NSView?
+    private var rowID: String?
+    private var landing: (id: String, target: Landing)?
+    private var refreshPending = false
+
+    @Published private(set) var moreAbove = false
+    @Published private(set) var moreBelow = false
+
+    private struct Geometry {
+        let viewport: CGRect
+        let message: CGRect
+        var top: CGFloat { viewport.minY }
+    }
+
+    func attach(_ view: NSView, id: String?) {
+        guard let scroll = view.enclosingScrollView else { return }
+        if scroll !== scrollView || row !== view {
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            scrollView = scroll
+            row = view
+            if id != nil {
+                let clip = scroll.contentView
+                clip.postsBoundsChangedNotifications = true
+                view.postsFrameChangedNotifications = true
+                center.addObserver(self, selector: #selector(changed(_:)),
+                                   name: NSView.boundsDidChangeNotification, object: clip)
+                center.addObserver(self, selector: #selector(changed(_:)),
+                                   name: NSView.frameDidChangeNotification, object: view)
+            }
+        }
+        rowID = id
+        if id != nil { refreshSoon() }
+    }
+
+    @objc private func changed(_ notification: Notification) { refreshSoon() }
+
+    private func refreshSoon() {
+        guard !refreshPending else { return }
+        refreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshPending = false
+            self.refresh()
+        }
+    }
+
+    func reveal(_ id: String, at target: Landing) {
+        landing = (id, target)
+        refreshSoon()
+    }
+
+    private func geometry() -> Geometry? {
+        guard let scrollView, let document = scrollView.documentView,
+              let row, row.window != nil, row.enclosingScrollView === scrollView else { return nil }
+        func normalized(_ frame: CGRect) -> CGRect {
+            guard !document.isFlipped else { return frame }
+            return CGRect(x: frame.minX, y: document.bounds.maxY - frame.maxY,
+                          width: frame.width, height: frame.height)
+        }
+        let clip = scrollView.contentView
+        let area = normalized(document.convert(clip.bounds, from: clip))
+        let message = normalized(document.convert(row.bounds, from: row))
+        guard area.height > 0, message.height > 0 else { return nil }
+        return Geometry(viewport: area, message: message)
+    }
+
+    var offset: CGFloat { geometry()?.top ?? 0 }
+
+    private func refresh() {
+        scrollView?.layoutSubtreeIfNeeded()
+        guard let g = geometry() else { return }
+        if let request = landing {
+            guard request.id == rowID else { return }
+            landing = nil
+            let lowerEdge = g.message.maxY - g.viewport.height
+            switch request.target {
+            case .saved(let position):
+                scroll(to: position)
+            case .top, .bottom:
+                if g.message.height <= g.viewport.height {
+                    scroll(to: min(g.message.minY, max(lowerEdge, g.top)))
+                } else if case .bottom = request.target {
+                    scroll(to: lowerEdge)
+                } else {
+                    scroll(to: g.message.minY)
+                }
+            }
+        }
+        guard let current = geometry() else { return }
+        let above = destination(.backward, current) != nil
+        let below = destination(.forward, current) != nil
+        if moreAbove != above { moreAbove = above }
+        if moreBelow != below { moreBelow = below }
+    }
+
+    func scroll(to y: CGFloat) {
+        guard let scrollView, let document = scrollView.documentView, let g = geometry() else { return }
+        let clip = scrollView.contentView
+        var proposed = clip.bounds
+        proposed.origin.y += (document.isFlipped ? 1 : -1) * (y - g.top)
+        clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    func scroll(_ action: MailAction) {
+        guard let g = geometry() else { return }
+        let page = [.freePageDown, .freePageUp, .listPageDown, .listPageUp].contains(action)
+        let up = [.up, .freePageUp, .listUp, .listPageUp].contains(action)
+        let amount: CGFloat = page ? max(36, g.viewport.height - 46) : 36
+        scroll(to: g.top + (up ? -amount : amount))
+    }
+
+    private func destination(_ direction: Inbox.Direction, _ g: Geometry) -> CGFloat? {
+        SmartPager.destination(direction: direction, viewport: g.viewport, message: g.message)
+    }
+
+    func pageReachedBoundary(_ direction: Inbox.Direction, of id: String) -> Bool {
+        guard id == rowID, landing == nil, let g = geometry() else { return false }
+        guard let target = destination(direction, g) else { return true }
+        scroll(to: target)
+        return false
+    }
+}
+
+struct ScrollProbe: NSViewRepresentable {
+    let handle: ScrollHandle
+    var messageID: String? = nil
+
+    final class Probe: NSView {
+        weak var handle: ScrollHandle?
+        var messageID: String?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { handle?.attach(self, id: messageID) }
+        }
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            if superview != nil { handle?.attach(self, id: messageID) }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.handle = handle
+        view.messageID = messageID
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.messageID = messageID
+        handle.attach(view, id: messageID)
+    }
+}
+
+private extension MailKey {
+    init?(event: NSEvent) {
+        let flags = event.modifierFlags
+        guard !flags.contains(.control) else { return nil }
+        let key: String
+        switch event.keyCode {
+        case 125: key = "↓"
+        case 126: key = "↑"
+        case 121: key = "Page Down"
+        case 116: key = "Page Up"
+        case 53: key = "Esc"
+        case 49: key = "Space"
+        case 29 where flags.contains(.command) && flags.contains(.shift): key = "0"
+        default:
+            if event.characters == "?", flags.intersection([.command, .option]).isEmpty {
+                self.init("?")
+                return
+            }
+            guard let letter = event.charactersIgnoringModifiers, letter.count == 1 else { return nil }
+            key = letter.uppercased()
+        }
+        self.init(key, shift: flags.contains(.shift), option: flags.contains(.option),
+                  command: flags.contains(.command))
+    }
+}
+
+struct MailKeys: NSViewRepresentable {
+    let mail: MailStore
+
+    final class Listener: NSView {
+        weak var mail: MailStore?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard self?.consume(event) == true else { return event }
+                return nil
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func consume(_ event: NSEvent) -> Bool {
+            guard let mail, let window, window.isKeyWindow, window === event.window,
+                  window.attachedSheet == nil, mail.panel == nil, !mail.confirmReset,
+                  NSApp.modalWindow == nil else { return false }
+            if let editor = window.firstResponder as? NSTextView,
+               editor.isEditable || editor.hasMarkedText() { return false }
+            if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return false }
+            guard let key = MailKey(event: event),
+                  let action = MailAction.matching(key) else { return false }
+            if key.key == "Space" && window.firstResponder is NSControl { return false }
+            if action == .returnToAnchor && !mail.canPerform(action) { return false }
+            if !event.isARepeat || action.repeatable { mail.perform(action) }
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> Listener {
+        let view = Listener()
+        view.mail = mail
+        return view
+    }
+    func updateNSView(_ view: Listener, context: Context) { view.mail = mail }
+    static func dismantleNSView(_ view: Listener, coordinator: ()) { view.stop() }
+}
