@@ -28,7 +28,7 @@ Sudora restores flags from `~/Library/Application Support/Sudora/sample-decision
 
 - Connect directly over IMAP and SMTP using native Swift and system TLS. Keep input and state changes in memory. Load, parse and persist off the UI thread.
 - Use four modes — Browse, Choose, Compose and Review. Review staged mailbox edits separately from sending. Recheck facts, recipients, attachments and new replies against the exact draft before confirmation.
-- Filter one reader for recent deliveries, codes, links, spam, backlog and meeting documents. Automatically assign one or more clients per message and preserve manual corrections.
+- Filter one reader for recent deliveries, codes, links, spam, backlog and meeting documents. Suggest one or more labels per message, such as a client or project. The user applies them.
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
 - Keep scheduling and shared availability in Calendar.
