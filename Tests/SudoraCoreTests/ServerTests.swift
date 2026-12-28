@@ -57,6 +57,45 @@ final class PracticeServer: @unchecked Sendable {
     }
 }
 
+final class SecureServer: @unchecked Sendable {
+    private let process = Process()
+    let address: Server
+
+    init(silent: Bool) throws {
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", """
+        import socket, ssl, subprocess, sys, tempfile, time
+        listener = socket.create_server(("127.0.0.1", 0))
+        with tempfile.TemporaryDirectory() as folder:
+            pem = folder + "/server.pem"
+            subprocess.run(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                            "-subj", "/CN=mail.example.com", "-keyout", pem, "-out", folder + "/cert.pem"],
+                           check=True, stderr=subprocess.DEVNULL)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(folder + "/cert.pem", pem)
+        print(listener.getsockname()[1], flush=True)
+        client, _ = listener.accept()
+        if sys.argv[1] == "silent": time.sleep(60)
+        lines = client.makefile("rb")
+        client.sendall(b"* OK ready\\r\\n")
+        tag = lines.readline().split()[0]
+        client.sendall(b"* CAPABILITY IMAP4rev1 STARTTLS AUTH=PLAIN\\r\\n" + tag + b" OK done\\r\\n")
+        tag = lines.readline().split()[0]
+        client.sendall(tag + b" OK go\\r\\n")
+        try: context.wrap_socket(client, server_side=True)
+        except OSError: pass
+        time.sleep(60)
+        """, silent ? "silent" : "refuse"]
+        process.standardOutput = output
+        try process.run()
+        let port = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        address = Server(host: "127.0.0.1", port: Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0, security: .startTLS)
+    }
+
+    deinit { process.terminate() }
+}
+
 final class Reports: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String] = []
@@ -172,6 +211,28 @@ final class ServerTests: XCTestCase {
             XCTAssertFalse(error.localizedDescription.contains("wrong-one"))
         }
         XCTAssertThrowsError(try Wire(Server(host: "mail.example.com", port: 143, security: .none)))
+    }
+
+    func testSignInStopsWhenTheCertificateIsRefusedAfterSTARTTLS() async throws {
+        let server = try SecureServer(silent: false)
+        do {
+            _ = try await IMAPClient(server: server.address, user: "robin", password: "secret")
+            XCTFail("Sudora signed in to a server it can’t trust.")
+        } catch let error as MailError {
+            switch error {
+            case .untrusted, .wrongName: break
+            default: XCTFail("\(error)")
+            }
+        }
+    }
+
+    func testSilentServerGivesUp() async throws {
+        let server = try SecureServer(silent: true)
+        let wire = try Wire(server.address, patience: .seconds(1))
+        do {
+            _ = try await wire.line()
+            XCTFail("A silent server answered.")
+        } catch { XCTAssertEqual(error as? MailError, .slow) }
     }
 
     func testCalendarsAreFound() async throws {

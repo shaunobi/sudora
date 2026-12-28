@@ -5,6 +5,7 @@ export SUDORA_STAGE=${1:-reading}
 swift build -c release --product Sudora --scratch-path ".build/app-$SUDORA_STAGE"
 app=Sudora.app
 mkdir -p $app/Contents/MacOS
+rm -f $app/Contents/MacOS/Sudora
 cp ".build/app-$SUDORA_STAGE/release/Sudora" $app/Contents/MacOS/Sudora
 cat > $app/Contents/Info.plist <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
