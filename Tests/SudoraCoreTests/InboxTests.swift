@@ -39,6 +39,24 @@ final class InboxTests: XCTestCase {
         assertCounts(inbox)
     }
 
+    func testUnreadFilterKeepsThreadsReadWhileFiltering() throws {
+        let all = try SampleMail().threads
+        var filter = UnreadFilter()
+        let unread = filter.threads(all)
+        XCTAssertEqual(unread.map(\.id), all.filter { $0.messages.contains(where: \.unread) }.map(\.id))
+        XCTAssertLessThan(unread.count, all.count)
+        let read = all.map { thread in
+            MailThread(id: thread.id, subject: thread.subject, messages: thread.messages.map { message in
+                var message = message
+                message.flags.unread = false
+                return message
+            })
+        }
+        XCTAssertEqual(filter.threads(read).map(\.id), unread.map(\.id))
+        var fresh = UnreadFilter()
+        XCTAssertTrue(fresh.threads(read).isEmpty)
+    }
+
     func testMailShownAtLaunchStaysUnreadUntilSteppingAway() throws {
         var inbox = try sample()
         XCTAssertTrue(inbox.message.unread)
@@ -159,6 +177,21 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(decisions.map(\.action), [.open, .tag, .undo, .toggleRead])
         XCTAssertEqual(Decision.actuals(in: decisions).map(\.action), [.toggleRead])
         XCTAssertTrue(inbox.take().decisions.isEmpty)
+    }
+
+    func testPagingStaysInTheThread() throws {
+        for navigation in [Inbox.Navigation.triage, .readThrough] {
+            var inbox = try sample(navigation)
+            let thread = try XCTUnwrap(inbox.threads.first { $0.messages.count > 2 })
+            inbox.selectThread(thread.id)
+            while inbox.page(.backward) {}
+            XCTAssertEqual(inbox.message.id, thread.messages.last?.id)
+            var visited = [inbox.message.id]
+            while inbox.page(.forward) { visited.append(inbox.message.id) }
+            XCTAssertEqual(visited, thread.messages.reversed().map(\.id))
+            XCTAssertFalse(inbox.canPage(.forward))
+            XCTAssertNil(inbox.contextAnchorID, "Paging doesn’t hold K and J in the thread.")
+        }
     }
 
     func testSmartPagesOverlapAndClampWithinTheFocusedMessage() {

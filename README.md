@@ -26,13 +26,15 @@ Newest mail is always on top. **Triage** starts at the oldest new message and wo
 
 A message is marked read when you move to it with K or J. Press U while you’re on it to mark it unread, and it stays unread when you move on. The message shown when the app opens is marked read once you step away from it.
 
+To see only unread threads, choose “Filter to unread” from **⌘K**. Threads you read stay in the list until you stop filtering.
+
 Changes to mail wait on your Mac, and each affected thread carries a mark. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash. Sudora never empties Trash.
 
 | Keys | Action |
 | --- | --- |
 | K / J | Next message up / previous message down. Shift jumps a thread. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
-| Page Down / Up | Move two-thirds of a page, then cross messages at the edge. |
+| Page Down / Up | Page through the messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
 | U · E · D · Space | Mark unread or read, archive thread, delete thread, tag. E or D again takes it back. |
 | ⌘Z | Undo. |

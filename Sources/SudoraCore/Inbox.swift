@@ -247,6 +247,17 @@ public struct Inbox: Sendable {
         return move(to: next, inContext: anchor != nil)
     }
 
+    public func canPage(_ direction: Direction) -> Bool {
+        thread.messages.indices.contains(focus.message + direction.rawValue)
+    }
+
+    @discardableResult
+    public mutating func page(_ direction: Direction) -> Bool {
+        guard canPage(direction) else { return false }
+        if landed { open() }
+        return move(to: Position(thread: focus.thread, message: focus.message + direction.rawValue), inContext: anchor != nil)
+    }
+
     public func canMove(_ kind: Move) -> Bool { thread.messages.contains(where: \.movable) }
 
     @discardableResult

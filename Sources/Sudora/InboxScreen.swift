@@ -9,7 +9,7 @@ struct MailActionItems: View {
         ForEach(MailAction.Group.allCases, id: \.self) { group in
             Menu(group.rawValue) {
                 ForEach(MailAction.allCases.filter { $0.group == group }, id: \.self) { action in
-                    Button(action.hint) { mail.perform(action) }
+                    Button(mail.title(of: action)) { mail.perform(action) }
                         .disabled(!mail.canPerform(action))
                 }
             }
@@ -143,9 +143,24 @@ struct InboxScreen: View {
                         if let inbox {
                             UnreadDot()
                             Text("\(inbox.unreadCount.formatted()) unread")
-                            if inbox.taggedCount > 0 { Text("·"); Text("\(inbox.taggedCount.formatted()) tagged") }
+                            if inbox.taggedCount > 0, mail.unreadOnly == nil { Text("·"); Text("\(inbox.taggedCount.formatted()) tagged") }
                         } else {
-                            Text(mail.searching && mail.query.isEmpty ? "Type to search. Return moves to the results." : "No messages")
+                            Text(mail.searching && mail.query.isEmpty ? "Type to search. Return moves to the results."
+                                 : mail.unreadOnly != nil && !mail.searching ? "Nothing unread" : "No messages")
+                        }
+                        if mail.unreadOnly != nil, !mail.searching {
+                            Button { mail.perform(.unreadOnly) } label: {
+                                HStack(spacing: 4) {
+                                    Text("Unread only").fontWeight(.medium)
+                                    Image(systemName: "xmark").font(.caption2.bold())
+                                }
+                                .foregroundStyle(Color.deepTurquoise)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Color.paleTurquoise, in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .help(mail.title(of: .unreadOnly))
+                            .accessibilityLabel(mail.title(of: .unreadOnly))
                         }
                     }
                     .foregroundStyle(.secondary)

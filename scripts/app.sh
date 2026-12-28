@@ -4,6 +4,10 @@ cd "${0:A:h}/.."
 export SUDORA_STAGE=${1:-reading}
 swift build -c release --product Sudora --scratch-path ".build/app-$SUDORA_STAGE"
 app=Sudora.app
+if pgrep -qf "^$PWD/$app/Contents/MacOS/Sudora"; then
+    echo "Sudora is open. Quit it, then run this again." >&2
+    exit 1
+fi
 mkdir -p $app/Contents/MacOS
 rm -f $app/Contents/MacOS/Sudora
 cp ".build/app-$SUDORA_STAGE/release/Sudora" $app/Contents/MacOS/Sudora

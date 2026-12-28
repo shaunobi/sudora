@@ -118,10 +118,12 @@ private struct GlassActions: View {
     private var walk: Bool { inbox.navigation == .readThrough }
     private var context: Bool { inbox.contextAnchorID != nil }
 
+    private var pageAction: MailAction { reader.moreBelow || inbox.canPage(.forward) ? .pageDown : .forward }
+
     private var pageLabel: String {
         if reader.moreBelow { return "Read more" }
+        if inbox.canPage(.forward) { return "Newer reply" }
         if !inbox.canStep(.forward) { return "End" }
-        if context { return "Newer reply" }
         return inbox.nextIsNew ? "Next new" : "Next"
     }
 
@@ -185,13 +187,13 @@ private struct GlassActions: View {
             Button { mail.perform(.pageUp) } label: {
                 Label("Page up", systemImage: "arrow.up.to.line").labelStyle(.iconOnly)
             }
-            .disabled(!reader.moreAbove && !inbox.canStep(.backward))
+            .disabled(!reader.moreAbove && !inbox.canPage(.backward))
             .help(MailAction.pageUp.hint)
-            Button { mail.perform(.pageDown) } label: {
+            Button { mail.perform(pageAction) } label: {
                 Label(pageLabel, systemImage: "arrow.down.to.line")
             }
             .disabled(!reader.moreBelow && !inbox.canStep(.forward))
-            .help(MailAction.pageDown.hint)
+            .help(pageAction.hint)
         }
         .buttonStyle(.glass)
     }

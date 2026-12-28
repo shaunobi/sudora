@@ -18,12 +18,12 @@ struct MailKey: Equatable {
 
 enum MailAction: CaseIterable {
     case forward, backward, upThread, downThread, older, newer, returnToAnchor
-    case pageDown, pageUp, down, up, freePageDown, freePageUp
+    case pageDown, pageUp, jumpDown, jumpUp, down, up, freePageDown, freePageUp
     case listDown, listUp, listPageDown, listPageUp
     case toggleRead, archive, delete, tag, undo, save
     case compose, reply, replyAll, forwardMail
     case images, openAttachment, accept, decline, sender
-    case search, folders, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
+    case search, folders, unreadOnly, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
 
     enum Group: String, CaseIterable {
         case navigate = "Navigate"
@@ -54,16 +54,18 @@ enum MailAction: CaseIterable {
         case .older: Spec(.navigate, "Older message in this thread", MailKey("["))
         case .newer: Spec(.navigate, "Newer message in this thread", MailKey("]"))
         case .returnToAnchor: Spec(.navigate, "Return to reading position", MailKey("Esc"))
-        case .pageDown: Spec(.reader, "Read forward by page or message", MailKey("Page Down"))
-        case .pageUp: Spec(.reader, "Read backward by page or message", MailKey("Page Up"))
+        case .pageDown: Spec(.reader, "Page forward through this thread", MailKey("Page Down"))
+        case .pageUp: Spec(.reader, "Page backward through this thread", MailKey("Page Up"))
+        case .jumpDown: Spec(.reader, "Jump forward a whole message in this thread", MailKey("Page Down", shift: true))
+        case .jumpUp: Spec(.reader, "Jump back a whole message in this thread", MailKey("Page Up", shift: true))
         case .down: Spec(.reader, "Scroll conversation down", MailKey("↓"))
         case .up: Spec(.reader, "Scroll conversation up", MailKey("↑"))
         case .freePageDown: Spec(.reader, "Page conversation down", MailKey("Page Down", option: true))
         case .freePageUp: Spec(.reader, "Page conversation up", MailKey("Page Up", option: true))
         case .listDown: Spec(.list, "Scroll thread list down", MailKey("↓", shift: true))
         case .listUp: Spec(.list, "Scroll thread list up", MailKey("↑", shift: true))
-        case .listPageDown: Spec(.list, "Page thread list down", MailKey("Page Down", shift: true))
-        case .listPageUp: Spec(.list, "Page thread list up", MailKey("Page Up", shift: true))
+        case .listPageDown: Spec(.list, "Page thread list down")
+        case .listPageUp: Spec(.list, "Page thread list up")
         case .toggleRead: Spec(.message, "Mark unread or read", MailKey("U"))
         case .archive: Spec(.message, "Archive thread", MailKey("E"))
         case .delete: Spec(.message, "Delete thread", MailKey("D"))
@@ -81,6 +83,7 @@ enum MailAction: CaseIterable {
         case .save: Spec(.mailbox, "Save changes to the mail server…", MailKey("$"))
         case .search: Spec(.mailbox, "Search all mail", MailKey("/"))
         case .folders: Spec(.mailbox, "Go to folder or draft…", MailKey("G"))
+        case .unreadOnly: Spec(.mailbox, "Filter to unread")
         case .startReadThrough: Spec(.mailbox, "Read through every message", MailKey("R", option: true))
         case .startTriage: Spec(.mailbox, "Triage from oldest new message", MailKey("T", option: true))
         case .refresh: Spec(.mailbox, "Check for new mail", MailKey("R", command: true))
@@ -108,6 +111,6 @@ enum MailAction: CaseIterable {
     }
 
     var worksWithoutMail: Bool {
-        [.compose, .folders, .search, .refresh, .save, .commands, .calendar, .changeSignIn, .removeAccount].contains(self)
+        [.compose, .folders, .unreadOnly, .search, .refresh, .save, .commands, .calendar, .changeSignIn, .removeAccount].contains(self)
     }
 }

@@ -35,6 +35,7 @@ enum MailPanel: Identifiable {
     @Published private(set) var status = ""
     @Published private(set) var queued = 0
     @Published private(set) var busy = false
+    @Published private(set) var unreadOnly: UnreadFilter?
     @Published private(set) var revealList = 0
     @Published private(set) var calendar: CalendarSettings?
     @Published var panel: MailPanel?
@@ -143,6 +144,7 @@ enum MailPanel: Identifiable {
         Task {
             await account?.close()
             account = nil
+            unreadOnly = nil
             if let settings { Keychain.delete(service: "mail", account: settings.user) }
             if let calendar { Keychain.delete(service: "calendar", account: calendar.user) }
             do { try await database?.erase() } catch { problem = error.localizedDescription }
@@ -204,10 +206,11 @@ enum MailPanel: Identifiable {
                         : place == nil ? [] : try await database.threads(in: place!)
                     let count = try await database.changes().count
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
+                    let shown = searching ? rows : unreadOnly?.threads(rows) ?? rows
                     self.folders = folders
                     if folder == nil { folder = place }
                     queued = count
-                    show(rows)
+                    show(shown)
                 } catch { problem = error.localizedDescription }
                 try? await Task.sleep(for: .milliseconds(700))
             } while reloadAgain
@@ -242,6 +245,7 @@ enum MailPanel: Identifiable {
     func go(to folder: MailFolder) {
         panel = nil
         self.folder = folder
+        unreadOnly = nil
         searching = false
         query = ""
         switchSource()
@@ -310,13 +314,30 @@ enum MailPanel: Identifiable {
         }
     }
 
+    private func toggleUnreadOnly() {
+        if unreadOnly == nil {
+            unreadOnly = UnreadFilter()
+            if inbox?.thread.messages.contains(where: \.unread) != true { switchSource(); return }
+        } else {
+            unreadOnly = nil
+        }
+        source += 1
+        revealList += 1
+        reload()
+    }
+
+    func title(of action: MailAction) -> String {
+        action == .unreadOnly && unreadOnly != nil ? "Stop filtering to unread" : action.hint
+    }
+
     func canPerform(_ action: MailAction) -> Bool {
         phase == .ready || phase == .sample ? !isModal && enabled(action) : false
     }
 
     func enabled(_ action: MailAction) -> Bool {
-        if phase == .sample, [.search, .folders, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
+        if phase == .sample, [.search, .folders, .unreadOnly, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
         if action == .save { return queued > 0 && !busy }
+        if action == .unreadOnly { return !searching }
         if action.worksWithoutMail { return true }
         guard let inbox else { return false }
         let content = contents[inbox.message.id]
@@ -326,6 +347,8 @@ enum MailPanel: Identifiable {
         case .delete: return inbox.canMove(.delete)
         case .sender: return inbox.message.guess != nil
         case .forward: return inbox.canStep(.forward)
+        case .jumpDown: return inbox.canPage(.forward)
+        case .jumpUp: return inbox.canPage(.backward)
         case .backward: return inbox.canStep(.backward)
         case .downThread: return inbox.threads.last?.id != inbox.thread.id
         case .upThread: return inbox.threads.first?.id != inbox.thread.id
@@ -395,6 +418,7 @@ enum MailPanel: Identifiable {
         case .removeAccount: question = .removeAccount; return
         case .compose: write(Draft()); return
         case .save: review(); return
+        case .unreadOnly: toggleUnreadOnly(); return
         case .refresh:
             guard let account else { problem = "Choose “Change sign-in or servers” to sign in again."; return }
             status = "Checking for mail…"
@@ -413,7 +437,9 @@ enum MailPanel: Identifiable {
         case .down, .up, .freePageDown, .freePageUp: reader.scroll(action); return
         case .pageDown, .pageUp:
             let direction: Inbox.Direction = action == .pageDown ? .forward : .backward
-            guard reader.pageReachedBoundary(direction, of: value.message.id), value.step(direction) else { return }
+            guard reader.pageReachedBoundary(direction, of: value.message.id), value.page(direction) else { return }
+        case .jumpDown: value.page(.forward)
+        case .jumpUp: value.page(.backward)
         case .sender: panel = .evidence; return
         case .images: imagesAllowed.insert(value.message.id); return
         case .openAttachment:
