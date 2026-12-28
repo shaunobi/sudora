@@ -245,6 +245,9 @@ final class ServerTests: XCTestCase {
         XCTAssertThrowsError(try Stage.reading.check(recipients: ["me@b.example"], own: "me@b.example"))
         XCTAssertNoThrow(try Stage.testing.check(recipients: ["Me@b.example"], own: "me@b.example"))
         XCTAssertThrowsError(try Stage.testing.check(recipients: ["me@b.example", "you@b.example"], own: "me@b.example"))
+        XCTAssertNoThrow(try Stage.testing.check(recipients: ["me@b.example", "Home@c.example"], own: "me@b.example", alsoAllowed: ["home@c.example"]))
+        XCTAssertThrowsError(try Stage.testing.check(recipients: ["home@c.example", "you@b.example"], own: "me@b.example", alsoAllowed: ["home@c.example"]))
+        XCTAssertThrowsError(try Stage.reading.check(recipients: ["home@c.example"], own: "me@b.example", alsoAllowed: ["home@c.example"]))
         XCTAssertNoThrow(try Stage.full.check(recipients: ["you@b.example"], own: "me@b.example"))
         func change(_ address: String, _ move: Move?) -> QueuedChange {
             QueuedChange(folder: 1, key: "k", subject: "", name: "", address: address, unread: false, move: move)
@@ -254,6 +257,36 @@ final class ServerTests: XCTestCase {
         XCTAssertNil(Stage.testing.refusal(for: change("you@b.example", nil), own: "me@b.example"))
         XCTAssertNotNil(Stage.reading.refusal(for: change("me@b.example", nil), own: "me@b.example"))
     }
+
+    func testTestAddressesAreReadFromTheDataFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        XCTAssertEqual(Stage.testAddresses(in: folder), [])
+        try Data(" home@c.example \n\nnot an address\nwork@d.example\n".utf8).write(to: folder.appendingPathComponent("test-addresses.txt"))
+        XCTAssertEqual(Stage.testAddresses(in: folder), ["home@c.example", "work@d.example"])
+    }
+
+    #if CHANGES && !ANYONE
+    func testTestingVersionSendsOnlyToTestAddresses() async throws {
+        let server = try PracticeServer()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let account = MailAccount(settings: server.settings, password: server.password, testAddresses: ["home@c.example"],
+                                  database: try MailDatabase(directory: folder)) { _ in }
+        await account.refresh()
+        var draft = Draft()
+        (draft.to, draft.cc, draft.bcc, draft.subject) = ("robin@studio.example, home@c.example", "", "you@b.example", "Test")
+        do { _ = try await account.send(draft); XCTFail() } catch { XCTAssertTrue(error is Stage.Refusal) }
+        var state = try await server.state()
+        XCTAssertTrue(state.sent.isEmpty)
+        draft.bcc = ""
+        let warning = try await account.send(draft)
+        XCTAssertNil(warning)
+        state = try await server.state()
+        XCTAssertEqual(state.sent.map(\.to), [["robin@studio.example", "home@c.example"]])
+    }
+    #endif
 
     #if !CHANGES
     func testReadingVersionRefusesEveryChange() async throws {

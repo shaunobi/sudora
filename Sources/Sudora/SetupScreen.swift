@@ -55,7 +55,7 @@ struct SetupScreen: View {
                 if Stage.current == .reading {
                     Label("This version only reads mail. It can’t change or send anything.", systemImage: "eye").foregroundStyle(.secondary)
                 } else if Stage.current == .testing {
-                    Label("This test version sends only to your own address, and archives or deletes only mail you sent yourself.",
+                    Label("This test version sends only to your own test addresses, and archives or deletes only mail you sent yourself.",
                           systemImage: "checkmark.shield").foregroundStyle(.secondary)
                 }
                 HStack(spacing: 12) {

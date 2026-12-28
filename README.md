@@ -15,7 +15,7 @@ There are three builds. They share the same mail and settings on the Mac.
 | Build | What it can do |
 | --- | --- |
 | `reading` (default) | Reads mail. The code that changes or sends mail isn’t compiled in. |
-| `testing` | Saves read marks. Sends only to your own address. Archives and deletes only mail from your own address. |
+| `testing` | Saves read marks. Sends only to your own address, plus any listed one per line in `test-addresses.txt` in the data folder. Archives and deletes only mail from your own address. |
 | `full` | Everything. |
 
 `swift run Sudora` also works. Set `SUDORA_STAGE` to choose the build and `SUDORA_HOME` to use a different data folder. “Look around with sample mail” opens 18 fictional conversations without an account.

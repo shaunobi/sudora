@@ -148,6 +148,7 @@ enum MailPanel: Identifiable {
             do { try await database?.erase() } catch { problem = error.localizedDescription }
             try? FileManager.default.removeItem(at: Self.home.appendingPathComponent("Drafts"))
             try? FileManager.default.removeItem(at: Self.home.appendingPathComponent("decisions.jsonl"))
+            try? FileManager.default.removeItem(at: Self.home.appendingPathComponent("test-addresses.txt"))
             try? FileManager.default.removeItem(at: Self.attachments)
             (settings, calendar, inbox, folder, folders, drafts) = (nil, nil, nil, nil, [], [])
             (contents, queued, status) = ([:], 0, "")
@@ -158,7 +159,8 @@ enum MailPanel: Identifiable {
 
     private func start(_ settings: AccountSettings, password: String) {
         guard let database else { return }
-        let account = MailAccount(settings: settings, password: password, database: database) { [weak self] event in
+        let account = MailAccount(settings: settings, password: password, testAddresses: Stage.testAddresses(in: Self.home),
+                                  database: database) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
         self.account = account

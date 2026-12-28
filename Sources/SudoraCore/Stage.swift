@@ -15,12 +15,19 @@ public enum Stage: String, Sendable {
         public let errorDescription: String?
     }
 
-    public func check(recipients: [String], own: String) throws {
+    public static func testAddresses(in directory: URL) -> [String] {
+        let text = (try? String(contentsOf: directory.appendingPathComponent("test-addresses.txt"), encoding: .utf8)) ?? ""
+        return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { Address(email: $0).isValid }
+    }
+
+    public func check(recipients: [String], own: String, alsoAllowed: [String] = []) throws {
         switch self {
         case .reading: throw Refusal(errorDescription: "This version only reads mail. Sending is turned off.")
         case .testing:
-            guard recipients.allSatisfy({ $0.lowercased() == own.lowercased() }) else {
-                throw Refusal(errorDescription: "This test version sends only to your own address.")
+            let allowed = [own] + alsoAllowed
+            guard recipients.allSatisfy({ recipient in allowed.contains { $0.lowercased() == recipient.lowercased() } }) else {
+                throw Refusal(errorDescription: "This test version sends only to \(allowed.formatted(.list(type: .and))).")
             }
         case .full: break
         }
