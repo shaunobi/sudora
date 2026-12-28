@@ -3,11 +3,7 @@ set -euo pipefail
 cd "${0:A:h}/.."
 export SUDORA_STAGE=${1:-reading}
 swift build -c release --product Sudora --scratch-path ".build/app-$SUDORA_STAGE"
-app=Sudora.app
-if pgrep -qf "^$PWD/$app/Contents/MacOS/Sudora"; then
-    echo "Sudora is open. Quit it, then run this again." >&2
-    exit 1
-fi
+app=.build/new/Sudora.app
 mkdir -p $app/Contents/MacOS $app/Contents/Resources
 cp Icon/Sudora.icns $app/Contents/Resources/Sudora.icns
 rm -f $app/Contents/MacOS/Sudora
@@ -38,5 +34,12 @@ cat > $app/Contents/Info.plist <<'PLIST'
 </plist>
 PLIST
 codesign --force --sign - $app
-touch $app
-echo "Built $PWD/$app ($SUDORA_STAGE)"
+mkdir -p .build/old
+rm -rf .build/old/Sudora.app
+if [[ -e Sudora.app ]]; then mv Sudora.app .build/old/Sudora.app; fi
+mv $app Sudora.app
+touch Sudora.app
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f Sudora.app
+mdimport Sudora.app
+if pgrep -qf "/Sudora.app/Contents/MacOS/Sudora"; then echo "Quit and reopen Sudora to use the new build."; fi
+echo "Built $PWD/Sudora.app ($SUDORA_STAGE)"
