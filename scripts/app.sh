@@ -8,7 +8,8 @@ if pgrep -qf "^$PWD/$app/Contents/MacOS/Sudora"; then
     echo "Sudora is open. Quit it, then run this again." >&2
     exit 1
 fi
-mkdir -p $app/Contents/MacOS
+mkdir -p $app/Contents/MacOS $app/Contents/Resources
+cp Icon/Sudora.icns $app/Contents/Resources/Sudora.icns
 rm -f $app/Contents/MacOS/Sudora
 cp ".build/app-$SUDORA_STAGE/release/Sudora" $app/Contents/MacOS/Sudora
 cat > $app/Contents/Info.plist <<'PLIST'
@@ -18,6 +19,7 @@ cat > $app/Contents/Info.plist <<'PLIST'
 <dict>
     <key>CFBundleIdentifier</key><string>app.sudora.Sudora</string>
     <key>CFBundleName</key><string>Sudora</string>
+    <key>CFBundleIconFile</key><string>Sudora</string>
     <key>CFBundleExecutable</key><string>Sudora</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
@@ -36,4 +38,5 @@ cat > $app/Contents/Info.plist <<'PLIST'
 </plist>
 PLIST
 codesign --force --sign - $app
+touch $app
 echo "Built $PWD/$app ($SUDORA_STAGE)"
