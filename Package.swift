@@ -4,9 +4,8 @@ import PackageDescription
 let stage = Context.environment["SUDORA_STAGE"] ?? "reading"
 let settings: [SwiftSetting] = switch stage {
 case "reading": []
-case "testing": [.define("CHANGES")]
-case "full": [.define("CHANGES"), .define("ANYONE")]
-default: fatalError("SUDORA_STAGE must be reading, testing or full.")
+case "full": [.define("CHANGES")]
+default: fatalError("SUDORA_STAGE must be reading or full.")
 }
 
 let package = Package(

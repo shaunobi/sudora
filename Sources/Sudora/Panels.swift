@@ -87,8 +87,8 @@ struct FolderChooser: View {
     var body: some View {
         Chooser(prompt: "Go to a folder or unsent draft", choices: mail.folders.map { folder in
             Choice(id: "folder \(folder.id)", title: folder.name, detail: "") { mail.go(to: folder) }
-        } + mail.drafts.map { draft in
-            Choice(id: draft.id.uuidString, title: draft.subject.isEmpty ? "(No subject)" : draft.subject, detail: "Unsent draft") { mail.write(draft) }
+        } + mail.drafts.filter { [.writing, .waiting].contains($0.status) }.map { draft in
+            Choice(id: draft.id.uuidString, title: draft.subject.isEmpty ? "(No subject)" : draft.subject, detail: draft.status == .waiting ? "Waiting to send" : "Unsent draft") { mail.write(draft) }
         }) { mail.panel = nil }
     }
 }
@@ -96,7 +96,41 @@ struct FolderChooser: View {
 @MainActor
 struct ReviewPanel: View {
     let changes: [QueuedChange]
+    let sending: [Sending]
     @ObservedObject var mail: MailStore
+
+    private var ready: [Sending] { sending.filter(\.review.blocking.isEmpty) }
+
+    private var title: String {
+        let save = "\(changes.count.formatted()) \(changes.count == 1 ? "change" : "changes") to the mail server"
+        let send = "\(ready.count.formatted()) \(ready.count == 1 ? "message" : "messages")"
+        return sending.isEmpty ? "Save \(save)?" : changes.isEmpty ? "Send \(send)?" : "Send \(send) and save \(save)?"
+    }
+
+    private func message(_ item: Sending) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach([("To", item.draft.to), ("Cc", item.draft.cc), ("Bcc", item.draft.bcc)], id: \.0) { title, field in
+                let people = Address.list(field)
+                if !people.isEmpty {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(title).foregroundStyle(.secondary)
+                        Text(people.map(\.full).joined(separator: ", ")).textSelection(.enabled)
+                    }
+                }
+            }
+            Text(item.draft.subject.isEmpty ? "(No subject)" : item.draft.subject).fontWeight(.semibold)
+            Text(item.draft.body.trimmingCharacters(in: .whitespacesAndNewlines)).lineLimit(8).foregroundStyle(.secondary)
+            if !item.draft.files.isEmpty { Label(item.draft.files.map(\.name).joined(separator: ", "), systemImage: "paperclip") }
+            ForEach(item.review.blocking, id: \.self) { Label("Won’t be sent. " + $0, systemImage: "xmark.octagon.fill").foregroundStyle(Color.rose) }
+            ForEach(item.review.warnings, id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.ink).padding(6).background(Color.amber.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
 
     private func section(_ title: String, _ items: [QueuedChange], _ color: Color, _ symbol: String) -> some View {
         Group {
@@ -117,11 +151,18 @@ struct ReviewPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Save \(changes.count.formatted()) \(changes.count == 1 ? "change" : "changes") to the mail server?").font(.title2.bold())
+            Text(title).font(.title2.bold())
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
+                    if !sending.isEmpty {
+                        Label("Send (\(sending.count.formatted()))", systemImage: "paperplane.fill")
+                            .font(.headline).foregroundStyle(Color.deepTurquoise).padding(.top, 10)
+                        ForEach(sending) { message($0) }
+                    }
                     section("Move to Trash", changes.filter { $0.move == .delete }, .rose, "trash.fill")
                     section("Archive", changes.filter { $0.move == .archive }, .violet, "archivebox.fill")
+                    section("Move to Junk as spam", changes.filter { $0.move == .spam }, .ink, "xmark.bin.fill")
+                    section("Move to the inbox as not spam", changes.filter { $0.move == .inbox }, .deepTurquoise, "tray.fill")
                     section("Mark read", changes.filter { $0.move == nil && $0.unread == false }, .deepTurquoise, "envelope.open.fill")
                     section("Mark unread", changes.filter { $0.move == nil && $0.unread == true }, .deepTurquoise, "envelope.badge.fill")
                 }
@@ -131,9 +172,9 @@ struct ReviewPanel: View {
             HStack {
                 Spacer()
                 Button("Not yet") { mail.panel = nil }.keyboardShortcut(.cancelAction)
-                Button("Save changes") { mail.apply(changes) }
+                Button(sending.isEmpty ? "Save changes" : changes.isEmpty ? "Send" : "Save and send") { mail.apply(changes, sending) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(mail.applyProblem != nil || changes.isEmpty)
+                    .disabled(mail.applyProblem != nil || changes.isEmpty && ready.isEmpty)
             }
         }
         .padding(24)

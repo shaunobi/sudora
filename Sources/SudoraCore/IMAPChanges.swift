@@ -6,7 +6,12 @@ extension IMAPClient {
         guard !uids.isEmpty else { throw MailError.missing("The message is no longer in its folder.") }
         var target: String?
         if let move = change.move {
-            let role: MailFolder.Role = move == .archive ? .archive : .trash
+            let role: MailFolder.Role = switch move {
+            case .archive: .archive
+            case .delete: .trash
+            case .spam: .junk
+            case .inbox: .inbox
+            }
             guard folder.role != role else { throw MailError.missing("The message is already there.") }
             target = try await destination(role, folders: folders)
         }
@@ -30,7 +35,12 @@ extension IMAPClient {
     private func destination(_ role: MailFolder.Role, folders: [MailFolder]) async throws -> String {
         if let folder = folders.first(where: { $0.role == role }) { return folder.path }
         let listing = try await self.folders()
-        let name = role == .archive ? "Archive" : role == .trash ? "Trash" : "Sent"
+        let name = switch role {
+        case .archive: "Archive"
+        case .trash: "Trash"
+        case .junk: "Junk"
+        default: "Sent"
+        }
         let nested = listing.first { $0.path.uppercased().hasPrefix("INBOX" + $0.delimiter) && !$0.delimiter.isEmpty }
         let path = nested.map { "INBOX" + $0.delimiter + name } ?? name
         if !listing.contains(where: { $0.path == path }) { try await command("CREATE \(Self.quoted(path))") }

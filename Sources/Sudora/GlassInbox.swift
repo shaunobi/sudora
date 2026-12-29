@@ -5,14 +5,29 @@ extension InboxScreen {
     func glassWorkspace(_ inbox: Inbox?) -> some View {
         GeometryReader { bounds in
             let inset: CGFloat = 17
-            let width = min(430, max(300, (bounds.size.width - 3 * inset) * 0.315))
+            let room = bounds.size.width - 3 * inset
+            let limits = 250.0...max(250, room - 500)
+            let width = min(limits.upperBound, max(limits.lowerBound, listWidth > 0 ? listWidth : min(430, max(300, room * 0.315))))
 
             VStack(spacing: 11) {
-                HStack(spacing: inset) {
+                HStack(spacing: 0) {
                     threads(inbox)
                         .frame(width: width)
                         .clipShape(.rect(cornerRadius: 24))
                         .glassEffect(.regular, in: .rect(cornerRadius: 24))
+
+                    Color.clear.frame(width: inset)
+                        .contentShape(Rectangle())
+                        .pointerStyle(.columnResize)
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { drag in
+                                let start = resizing ?? width
+                                resizing = start
+                                listWidth = min(limits.upperBound, max(limits.lowerBound, start + drag.translation.width))
+                            }
+                            .onEnded { _ in resizing = nil })
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { listWidth = 0 })
+                        .accessibilityHidden(true)
 
                     VStack(spacing: 0) {
                         if let inbox {
@@ -20,15 +35,24 @@ extension InboxScreen {
                                 .padding(.horizontal, 22)
                                 .frame(height: 74)
 
-                            HStack(spacing: 0) {
-                                messages(inbox)
-                                Minimap(inbox: inbox, mail: mail, pictures: mail.pictures, place: mail.reader.place)
+                            let editor = mail.editor
+                            if let editor {
+                                ComposePane(draft: editor, mail: mail).id(editor.id)
+                                Divider()
                             }
-                            .background(Color.white)
-
-                            GlassActions(inbox: inbox, mail: mail, reader: mail.reader)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 13)
+                            if editor == nil || inbox.thread.messages.count > 1 && bounds.size.height > 600 {
+                                HStack(spacing: 0) {
+                                    messages(inbox)
+                                    Minimap(inbox: inbox, mail: mail, pictures: mail.pictures, place: mail.reader.place)
+                                }
+                                .frame(maxHeight: editor == nil ? .infinity : bounds.size.height * 0.3)
+                                .background(Color.white)
+                            }
+                            if editor == nil {
+                                GlassActions(inbox: inbox, mail: mail, reader: mail.reader)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 13)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

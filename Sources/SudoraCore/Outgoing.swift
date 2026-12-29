@@ -23,6 +23,8 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     public var references: [String] = []
     public var replyingTo: String?
     public var started = Date.now
+    public var state: State?
+    public var queuedAt: Date?
 
     public init() {}
 
@@ -32,8 +34,9 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var isBlank: Bool {
-        [to, cc, bcc, subject].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
-            && files.isEmpty && Outgoing.written(body).isEmpty
+        guard files.isEmpty, Outgoing.written(body).isEmpty else { return false }
+        return replyingTo != nil || Outgoing.bare(subject).isEmpty && recipients.isEmpty
+            || subject.hasPrefix("Fwd: ") && recipients.isEmpty
     }
 }
 
@@ -78,10 +81,20 @@ public enum Outgoing {
             ? "\"\($0.name.replacingOccurrences(of: "\"", with: ""))\" <\($0.email)>" : $0.full }.joined(separator: ", ")
     }
 
+    private static func isQuoteHeader(_ line: Substring) -> Bool {
+        line.hasPrefix("---------- Forwarded message") || line.hasPrefix("On ") && line.hasSuffix(" wrote:")
+    }
+
+    public static func endOfWriting(in body: String) -> String.Index {
+        let quote = body.split(separator: "\n").first(where: isQuoteHeader)?.startIndex ?? body.endIndex
+        return body[..<quote].lastIndex { !$0.isWhitespace }.map { body.index(after: $0) }
+            ?? (quote == body.endIndex ? quote : body.startIndex)
+    }
+
     static func written(_ body: String) -> String {
         var lines: [Substring] = []
         for line in body.split(separator: "\n") {
-            if line.hasPrefix("---------- Forwarded message") || line.hasPrefix("On ") && line.hasSuffix(" wrote:") { break }
+            if isQuoteHeader(line) { break }
             if !line.hasPrefix(">") { lines.append(line) }
         }
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,7 +159,6 @@ public enum Outgoing {
             files.append(Piece(type: file.type, headers: ["Content-Disposition: attachment; " + parameter("filename", file.name)],
                                data: try Data(contentsOf: file.url)))
         }
-        let domain = from.email.split(separator: "@").last.map(String.init) ?? "localhost"
         var headers = ["Date: " + MailText.formatter("EEE, d MMM yyyy HH:mm:ss Z").string(from: date),
                        "From: " + encode([from])]
         for (name, field) in [("To", draft.to), ("Cc", draft.cc)] {
@@ -155,7 +167,7 @@ public enum Outgoing {
         }
         let hidden = Address.list(draft.bcc)
         headers.append("Subject: " + encode(clean(draft.subject)))
-        headers.append("Message-ID: <\(UUID().uuidString.lowercased())@\(domain)>")
+        headers.append("Message-ID: <\(draft.messageID(own: from.email))>")
         if let reply = draft.inReplyTo { headers.append("In-Reply-To: <\(clean(reply))>") }
         if !draft.references.isEmpty {
             headers.append("References: " + draft.references.suffix(20).map { "<\(clean($0))>" }.joined(separator: "\r\n "))

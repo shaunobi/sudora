@@ -210,11 +210,15 @@ public actor MailDatabase {
 
     public func threads(in folder: MailFolder) throws -> [MailThread] {
         let rows = try db.rows("""
-        SELECT \(Self.columns) FROM \(Self.joins) WHERE m.deleted=0 AND (m.folder=?1 OR (?2 AND f.role='sent'))
-        AND m.thread IN (SELECT thread FROM messages WHERE folder=?1 AND deleted=0)
+        SELECT \(Self.columns), m.thread IN (SELECT thread FROM messages WHERE folder=?1 AND deleted=0)
+        FROM \(Self.joins) WHERE m.deleted=0 AND (m.folder=?1 OR (?2 AND f.role='sent'))
+        AND m.thread IN (SELECT thread FROM messages WHERE folder=?1 AND deleted=0
+            UNION SELECT s.thread FROM messages s JOIN folders sf ON sf.id=s.folder WHERE ?3 AND s.deleted=0
+            GROUP BY s.thread HAVING SUM(sf.role!='sent')=0
+            AND COUNT(DISTINCT s.key)=(SELECT COUNT(*) FROM links WHERE thread=s.thread))
         ORDER BY m.folder=?1 DESC, m.date DESC
-        """, folder.id, ![.trash, .junk, .drafts].contains(folder.role)) { row in
-            try Self.message(row, movable: row.int(1) == folder.id && ![.trash, .drafts].contains(folder.role))
+        """, folder.id, ![.trash, .junk, .drafts].contains(folder.role), folder.role == .inbox) { row in
+            try Self.message(row, movable: (row.int(1) == folder.id || !row.bool(17)) && ![.trash, .drafts].contains(folder.role))
         }
         return Self.group(rows)
     }
@@ -353,6 +357,10 @@ public actor MailDatabase {
     public func save(_ draft: Draft) throws {
         try db.run("INSERT OR REPLACE INTO drafts VALUES(?,?,?)", draft.id.uuidString, JSONEncoder().encode(draft),
                    Date.now.timeIntervalSince1970)
+    }
+
+    public func contains(_ key: String) throws -> Bool {
+        try !db.rows("SELECT 1 FROM messages WHERE key=? AND deleted=0 LIMIT 1", key) { $0.int(0) }.isEmpty
     }
 
     public func deleteDraft(_ id: UUID) throws {

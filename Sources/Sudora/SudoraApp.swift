@@ -15,6 +15,8 @@ import SwiftUI
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
+            mail.settle()
+            await mail.applying?.value
             await mail.pending?.value
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -38,11 +40,5 @@ import SwiftUI
                 MailActionItems(mail: appDelegate.mail)
             }
         }
-
-        WindowGroup("New message", id: "compose", for: UUID.self) { $id in
-            if let id { ComposeWindow(id: id, mail: appDelegate.mail) }
-        }
-        .defaultSize(width: 720, height: 640)
-        .restorationBehavior(.disabled)
     }
 }

@@ -194,6 +194,36 @@ final class InboxTests: XCTestCase {
         assertCounts(inbox)
     }
 
+    func testSwitchingTheFilterKeepsThePlaceAndTheDateOrder() throws {
+        let all = try SampleMail().threads
+        let dates = { (inbox: Inbox) in inbox.threads.map { $0.messages[0].date } }
+        var list = UnreadFilter()
+        var inbox = try XCTUnwrap(Inbox(threads: list.threads(all), unreadOnly: true))
+        inbox.selectMessage("research-1")
+        inbox.navigate(.readThrough)
+        XCTAssertTrue(inbox.refresh(all))
+        XCTAssertEqual(inbox.message.id, "research-1")
+        XCTAssertEqual(inbox.threads.count, 18)
+        XCTAssertEqual(dates(inbox), dates(inbox).sorted(by: >), "Unread threads stay in their place by date.")
+
+        let read = try XCTUnwrap(inbox.threads.dropFirst(2).first { !$0.messages.contains(where: \.unread) })
+        inbox.selectThread(read.id)
+        inbox.navigate(.triage)
+        XCTAssertTrue(inbox.refresh(list.threads(all), unreadOnly: true))
+        let expected = inbox.threads.last { $0.messages[0].date > read.messages[0].date } ?? inbox.threads[0]
+        XCTAssertEqual(inbox.thread.id, expected.id, "A hidden thread gives way to its nearest newer neighbor.")
+    }
+
+    func testOlderDraftsStillOpen() throws {
+        var draft = Draft()
+        draft.subject = "Kept"
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(draft)) as? [String: Any])
+        (stored["state"], stored["queuedAt"]) = (nil, nil)
+        let read = try JSONDecoder().decode(Draft.self, from: JSONSerialization.data(withJSONObject: stored))
+        XCTAssertEqual(read.subject, "Kept")
+        XCTAssertEqual(read.status, .writing)
+    }
+
     func testBracketsKeepAPlaceToReturnTo() throws {
         var inbox = try sample()
         inbox.selectMessage("research-1")

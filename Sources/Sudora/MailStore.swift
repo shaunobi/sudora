@@ -3,8 +3,14 @@ import SwiftUI
 import SudoraCore
 import UniformTypeIdentifiers
 
+struct Sending: Identifiable {
+    let draft: Draft
+    let review: Outgoing.Review
+    var id: UUID { draft.id }
+}
+
 enum MailPanel: Identifiable {
-    case commands, folders, evidence, calendar, review([QueuedChange])
+    case commands, folders, evidence, calendar, review([QueuedChange], [Sending])
     var id: String {
         switch self {
         case .commands: "commands"
@@ -20,8 +26,14 @@ enum MailPanel: Identifiable {
     enum Phase { case opening, setup, sample, ready }
 
     enum Question: Identifiable {
-        case removeAccount, answer(Invitation, Invitation.Answer)
-        var id: String { if case .removeAccount = self { "remove" } else { "answer" } }
+        case removeAccount, answer(Invitation, Invitation.Answer), discard(Draft)
+        var id: String {
+            switch self {
+            case .removeAccount: "remove"
+            case .answer: "answer"
+            case .discard: "discard"
+            }
+        }
     }
 
     @Published private(set) var phase = Phase.opening
@@ -33,7 +45,7 @@ enum MailPanel: Identifiable {
     @Published private(set) var inline: [String: [String: String]] = [:]
     @Published private(set) var imagesAllowed: Set<String> = []
     @Published private(set) var status = ""
-    @Published private(set) var queued = 0
+    @Published private var changed = 0
     @Published private(set) var busy = false
     @Published private(set) var navigation = UserDefaults.standard.string(forKey: navigationKey)
         .flatMap(Inbox.Navigation.init(rawValue:)) ?? .triage
@@ -45,13 +57,19 @@ enum MailPanel: Identifiable {
     @Published var problem: String?
     @Published var searching = false
     @Published var query = "" { didSet { if query != oldValue { searchChanged() } } }
-    @Published var composing: UUID?
+    @Published private(set) var editing: UUID?
 
     let list = ScrollHandle()
     let reader = ScrollHandle()
     let pictures = ThreadPictures()
     private(set) var settings: AccountSettings?
     private(set) var pending: Task<Void, Never>?
+    private(set) var applying: Task<Void, Never>?
+    private var typing: Draft?
+    private var saving: Task<Void, Never>?
+    private var arriving: String?
+    private var cameFrom: String?
+    private var revealing = false
     private var database: MailDatabase?
     private var account: MailAccount?
     private var sample: [MailThread] = []
@@ -74,7 +92,13 @@ enum MailPanel: Identifiable {
 
     init() { Task { await open() } }
 
-    var title: String { searching ? "Search" : phase == .sample ? "Sample mail" : folder?.name ?? "Inbox" }
+    var title: String? { isMainList ? nil : folder?.name }
+    var queued: Int { changed + drafts.count { $0.status == .waiting } }
+    var own: Address { Address(name: settings?.name ?? "", email: settings?.email ?? "me@localhost") }
+    var editor: Draft? {
+        drafts.first { $0.id == editing && $0.key(own: own.email) == inbox?.message.id }
+    }
+    private var isMainList: Bool { phase == .sample || !searching && folder?.role == .inbox }
     var isModal: Bool { panel != nil || question != nil }
 
     var unreadOnly: Bool { triaging && navigation == .triage && !searching }
@@ -84,6 +108,11 @@ enum MailPanel: Identifiable {
             let database = try MailDatabase(directory: Self.home)
             self.database = database
             drafts = try await database.drafts()
+            for var draft in drafts where draft.status == .sending {
+                draft.state = .writing
+                keep(draft)
+                problem = "Sudora closed while sending “\(draft.subject)”, so it may have been sent. Check your Sent folder before sending it again."
+            }
             calendar = try await database.value("calendar")
             guard let settings: AccountSettings = try await database.value("account") else {
                 phase = .setup
@@ -140,14 +169,14 @@ enum MailPanel: Identifiable {
 
     private func showSample() {
         let edited = Dictionary((inbox?.threads ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        sample = sample.map { edited[$0.id] ?? $0 }
-        show(listed(sample, in: 0))
+        sample = sample.map { edited[$0.id] ?? $0 }.withoutDrafts()
+        show(listed(sample.adding(drafts, own: own, startingThreads: true), in: 0))
     }
 
     func leaveSample() {
         inbox = nil
         contents = [:]
-        queued = 0
+        changed = 0
         phase = .setup
     }
 
@@ -162,10 +191,9 @@ enum MailPanel: Identifiable {
             do { try await database?.erase() } catch { problem = error.localizedDescription }
             try? FileManager.default.removeItem(at: Self.home.appendingPathComponent("Drafts"))
             try? FileManager.default.removeItem(at: Self.home.appendingPathComponent("decisions.jsonl"))
-            try? FileManager.default.removeItem(at: Self.home.appendingPathComponent("test-addresses.txt"))
             try? FileManager.default.removeItem(at: Self.attachments)
             (settings, calendar, inbox, folder, folders, drafts) = (nil, nil, nil, nil, [], [])
-            (contents, queued, status) = ([:], 0, "")
+            (contents, changed, status) = ([:], 0, "")
             NSApp.dockTile.badgeLabel = nil
             phase = .setup
         }
@@ -173,8 +201,7 @@ enum MailPanel: Identifiable {
 
     private func start(_ settings: AccountSettings, password: String) {
         guard let database else { return }
-        let account = MailAccount(settings: settings, password: password, testAddresses: Stage.testAddresses(in: Self.home),
-                                  database: database) { [weak self] event in
+        let account = MailAccount(settings: settings, password: password, database: database) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
         self.account = account
@@ -228,10 +255,15 @@ enum MailPanel: Identifiable {
                         : place == nil ? [] : try await database.threads(in: place!)
                     let count = try await database.changes().count
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
-                    let shown = searching ? rows : place.map { listed(rows, in: $0.id) } ?? rows
+                    for draft in drafts where draft.status == .sent {
+                        if try await database.contains(draft.key(own: own.email)) { discard(draft.id) }
+                    }
+                    guard stamp == (edits, source) else { reloadAgain = true; continue }
+                    let all = rows.adding(drafts, own: own, startingThreads: !searching && place?.role == .inbox)
+                    let shown = searching ? all : place.map { listed(all, in: $0.id) } ?? all
                     self.folders = folders
                     if folder == nil { folder = place }
-                    queued = count
+                    changed = count
                     show(shown)
                 } catch { problem = error.localizedDescription }
                 try? await Task.sleep(for: .milliseconds(700))
@@ -257,9 +289,18 @@ enum MailPanel: Identifiable {
             revealList += 1
         } else if next!.message.id != inbox!.message.id {
             reader.reveal(next!.message.id, at: .top)
-            if next!.thread.id != inbox!.thread.id, phase == .ready { contents = [:] }
         }
+        if let id = arriving {
+            arriving = nil
+            next?.selectMessage(id)
+            reader.reveal(id, at: .top)
+            revealList += 1
+        }
+        if revealing { revealList += 1 }
+        revealing = false
+        if next?.thread.id != inbox?.thread.id, phase == .ready { contents = [:] }
         inbox = next
+        leaveEditorIfMoved()
         loadContents()
         if !searching, phase == .ready, folder?.role == .inbox {
             NSApp.dockTile.badgeLabel = inbox.flatMap { $0.newCount > 0 ? $0.newCount.formatted() : nil }
@@ -301,18 +342,29 @@ enum MailPanel: Identifiable {
     }
 
     private func loadContents() {
-        guard let inbox, phase == .ready, let database else { return }
+        guard let inbox else { return }
+        guard phase == .ready, let database else { addDraftContents(); return }
         let thread = inbox.thread
-        let missing = thread.messages.contains { contents[$0.id] == nil }
+        addDraftContents()
+        let missing = thread.messages.contains { $0.draft == nil && contents[$0.id] == nil }
         guard missing else { loadInline(); return }
-        reader.hold(inbox.message.id)
+        if inbox.message.draft == nil { reader.hold(inbox.message.id) }
         Task {
             do {
                 let loaded = try await database.contents(thread)
                 guard self.inbox?.thread.id == thread.id else { return }
                 contents = loaded
+                addDraftContents()
                 loadInline()
             } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func addDraftContents() {
+        guard let inbox, inbox.thread.messages.contains(where: { $0.draft != nil }) else { return }
+        for draft in drafts {
+            let key = draft.key(own: own.email)
+            if inbox.thread.messages.contains(where: { $0.id == key && $0.draft != nil }) { contents[key] = draft.content }
         }
     }
 
@@ -336,12 +388,12 @@ enum MailPanel: Identifiable {
         let output = next.take()
         guard !output.edited.isEmpty || !output.decisions.isEmpty else { return }
         edits += 1
-        guard phase == .ready, let database else { queued = next.queuedCount; return }
+        guard phase == .ready, let database else { changed = next.changes.count; return }
         pending = Task { [pending] in
             await pending?.value
             do {
                 try await database.save(output)
-                queued = try await database.changes().count
+                changed = try await database.changes().count
             } catch { problem = "Recent changes are in memory only. " + error.localizedDescription }
         }
     }
@@ -353,12 +405,12 @@ enum MailPanel: Identifiable {
         if next == .triage { triaging = true }
         if searching { endSearch(); return }
         if var value = inbox {
-            value.start(next)
-            update(value, reveal: true)
+            value.navigate(next)
+            update(value)
         }
         guard filtered != unreadOnly || inbox == nil else { return }
         source += 1
-        revealList += 1
+        revealing = true
         if phase == .sample { showSample() } else { reload() }
     }
 
@@ -371,12 +423,18 @@ enum MailPanel: Identifiable {
         if action == .save { return queued > 0 && !busy }
         if action.worksWithoutMail { return true }
         guard let inbox else { return false }
+        if let draft = inbox.message.draft {
+            if action == .edit || action == .delete { return draft == .writing || draft == .waiting && !busy }
+            if [.tag, .reply, .replyAll, .forwardMail].contains(action) { return false }
+        }
         let content = contents[inbox.message.id]
         switch action {
+        case .edit: return false
         case .markRead: return inbox.message.unread && !inbox.message.sent
         case .toggleRead: return !inbox.message.sent
         case .archive: return inbox.canMove(.archive) && (searching || folder?.role != .archive)
         case .delete: return inbox.canMove(.delete)
+        case .spam: return inbox.canMove(.spam)
         case .sender: return inbox.message.guess != nil
         case .forward: return inbox.canStep(.forward)
         case .jumpDown: return inbox.canPage(.backward)
@@ -438,6 +496,7 @@ enum MailPanel: Identifiable {
             if reveal || previous?.thread.id != next.thread.id { revealList += 1 }
         }
         if next.contextAnchorID == nil { anchor = nil }
+        leaveEditorIfMoved()
     }
 
     func perform(_ action: MailAction) {
@@ -465,6 +524,10 @@ enum MailPanel: Identifiable {
         default: break
         }
         guard var value = inbox else { return }
+        if value.message.draft != nil, let draft = drafts.first(where: { $0.key(own: own.email) == value.message.id }) {
+            if action == .edit { write(draft); return }
+            if action == .delete { question = .discard(draft); return }
+        }
         switch action {
         case .listDown, .listUp, .listPageDown, .listPageUp: list.scroll(action); return
         case .down, .up, .freePageDown, .freePageUp: reader.scroll(action); return
@@ -496,6 +559,7 @@ enum MailPanel: Identifiable {
         case .markRead, .toggleRead: value.decide(.toggleRead)
         case .archive: value.decide(.archive)
         case .delete: value.decide(.delete)
+        case .spam: value.decide(folder?.role == .junk && !searching ? .notSpam : .spam)
         case .tag: value.decide(.tag)
         case .undo: value.decide(.undo)
         default: return
@@ -505,12 +569,17 @@ enum MailPanel: Identifiable {
 
     private func review() {
         if phase == .sample, let inbox {
-            panel = .review(inbox.changes)
+            panel = .review(inbox.changes, [])
             return
         }
         Task {
             await pending?.value
-            do { panel = .review(try await database?.changes() ?? []) } catch { problem = error.localizedDescription }
+            do {
+                let changes = try await database?.changes() ?? []
+                var sending: [Sending] = []
+                for draft in drafts where draft.status == .waiting { sending.append(Sending(draft: draft, review: await check(draft))) }
+                panel = .review(changes, sending)
+            } catch { problem = error.localizedDescription }
         }
     }
 
@@ -520,25 +589,62 @@ enum MailPanel: Identifiable {
         return account == nil ? "Sign in to save changes." : nil
     }
 
-    func apply(_ changes: [QueuedChange]) {
-        guard let account else { return }
+    func apply(_ changes: [QueuedChange], _ sending: [Sending]) {
+        guard let account, let database, applyProblem == nil else { return }
         panel = nil
         busy = true
-        status = "Saving changes…"
-        Task {
+        status = sending.isEmpty ? "Saving changes…" : "Sending…"
+        applying = Task {
+            var problems: [String] = []
+            var report: [String] = []
             do {
-                let outcome = try await account.apply(changes)
-                status = "Saved \(outcome.applied.formatted()) \(outcome.applied == 1 ? "change" : "changes")"
-                if !outcome.problems.isEmpty {
-                    problem = "\(changes.count - outcome.applied) not saved. " + outcome.problems.prefix(3).joined(separator: " ")
+                if !changes.isEmpty {
+                    let outcome = try await account.apply(changes)
+                    report.append("Saved \(outcome.applied.formatted()) \(outcome.applied == 1 ? "change" : "changes")")
+                    if !outcome.problems.isEmpty {
+                        problems.append("\(changes.count - outcome.applied) not saved. " + outcome.problems.prefix(3).joined(separator: " "))
+                    }
+                    startingOver = outcome.applied > 0
                 }
-                edits += 1
-                if outcome.applied > 0 { (lists, startingOver) = ([:], true) }
-                inbox?.forgetHistory()
-                reload()
-                await account.refresh()
-            } catch { problem = error.localizedDescription }
+            } catch { problems.append(error.localizedDescription) }
+            var sent: Set<String> = []
+            for item in sending where item.review.blocking.isEmpty {
+                if await deliver(item.draft, account, database, &problems) { sent.insert(item.draft.key(own: own.email)) }
+            }
+            if !sending.isEmpty { report.append("Sent \(sent.count) of \(sending.count)") }
+            if !sent.isEmpty { startingOver = true }
+            if startingOver {
+                lists = [:]
+                if let main = folders.first(where: { $0.role == .inbox }) { lists[main.id] = UnreadFilter(keeping: sent) }
+            }
+            edits += 1
+            status = report.joined(separator: ". ")
+            if !problems.isEmpty { problem = problems.joined(separator: " ") }
+            inbox?.forgetHistory()
             busy = false
+            reload()
+            Task { await account.refresh() }
+        }
+    }
+
+    private func deliver(_ draft: Draft, _ account: MailAccount, _ database: MailDatabase, _ problems: inout [String]) async -> Bool {
+        var draft = draft
+        let name = draft.subject.isEmpty ? "(No subject)" : draft.subject
+        do {
+            await pending?.value
+            draft.state = .sending
+            try await database.save(draft)
+            keep(draft)
+            let warning = try await account.send(draft)
+            draft.state = .sent
+            keep(draft)
+            if let warning { problems.append(warning) }
+            return true
+        } catch {
+            draft.state = error as? MailError == .uncertain ? .writing : .waiting
+            keep(draft)
+            problems.append("“\(name)” wasn’t sent. \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -609,9 +715,83 @@ enum MailPanel: Identifiable {
     }
 
     func write(_ draft: Draft) {
+        settle()
+        var draft = draft
+        guard [.writing, .waiting].contains(draft.status), !busy || draft.status == .writing else { return }
         if !drafts.contains(where: { $0.id == draft.id }) { drafts.insert(draft, at: 0) }
+        if draft.status == .waiting {
+            draft.state = .writing
+            keep(draft)
+        }
         panel = nil
-        composing = draft.id
+        if let message = inbox?.message, message.draft == nil { cameFrom = message.id }
+        editing = draft.id
+        let key = draft.key(own: own.email)
+        if isMainList || inbox?.thread.messages.contains(where: { $0.id == draft.replyingTo || $0.id == key }) == true {
+            placeDrafts(focus: key)
+        } else if let main = folders.first(where: { $0.role == .inbox }) {
+            go(to: main)
+            arriving = key
+        }
+    }
+
+    private func placeDrafts(focus: String? = nil) {
+        edits += 1
+        arriving = focus
+        show((inbox?.threads ?? []).withoutDrafts().adding(drafts, own: own, startingThreads: isMainList))
+    }
+
+    func typed(_ draft: Draft) {
+        typing = draft
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { settle() }
+        }
+    }
+
+    func settle() {
+        saving?.cancel()
+        guard let draft = typing else { return }
+        typing = nil
+        keep(draft)
+    }
+
+    private func leaveEditorIfMoved() {
+        guard let editing, inbox != nil, editor == nil else { return }
+        settle()
+        self.editing = nil
+        let blank = drafts.first { $0.id == editing }?.isBlank == true
+        if blank { discard(editing) }
+        Task { placeDrafts() }
+    }
+
+    func closeEditor() {
+        settle()
+        guard let draft = editor else { return }
+        editing = nil
+        if draft.isBlank { remove(draft) } else { placeDrafts() }
+    }
+
+    func remove(_ draft: Draft) {
+        if editing == draft.id { (editing, typing) = (nil, nil) }
+        discard(draft.id)
+        placeDrafts(focus: draft.replyingTo ?? cameFrom)
+    }
+
+    func queue(_ draft: Draft) async -> [String] {
+        if let sendProblem { return [sendProblem] }
+        let review = await check(draft)
+        guard review.blocking.isEmpty else { return review.blocking }
+        guard editing == draft.id else { return [] }
+        var draft = draft
+        (draft.state, draft.queuedAt) = (.waiting, .now)
+        saving?.cancel()
+        typing = nil
+        keep(draft)
+        editing = nil
+        placeDrafts(focus: draft.key(own: own.email))
+        return []
     }
 
     func write(to url: URL) {
@@ -684,7 +864,6 @@ enum MailPanel: Identifiable {
     }
 
     func check(_ draft: Draft) async -> Outgoing.Review {
-        await account?.refresh()
         var newest: Date?
         if let key = draft.replyingTo { newest = (try? await database?.newest(inThreadOf: key)) ?? nil }
         return Outgoing.review(draft, newestReply: newest)
@@ -693,15 +872,6 @@ enum MailPanel: Identifiable {
     var sendProblem: String? {
         if phase == .sample || account == nil { return "Sign in to a mail account to send." }
         return Stage.current == .reading ? "This version only reads mail, so sending is turned off. Your draft is kept." : nil
-    }
-
-    func send(_ draft: Draft) async throws {
-        guard let account else { throw MailError.missing("Sign in to a mail account to send.") }
-        let warning = try await account.send(draft)
-        discard(draft.id)
-        status = "Sent"
-        if let warning { problem = warning }
-        Task { await account.refresh() }
     }
 
     func people(_ text: String) async -> [Address] {

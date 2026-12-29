@@ -57,9 +57,7 @@ enum SMTPClient {
         await wire.close()
     }
 
-    static func send(_ message: Outgoing.Message, own: String, testAddresses: [String] = [], server: Server, user: String,
-                     password: String) async throws {
-        try Stage.current.check(recipients: message.recipients, own: own, alsoAllowed: testAddresses)
+    static func send(_ message: Outgoing.Message, server: Server, user: String, password: String) async throws {
         let wire = try await connect(server, user: user, password: password)
         do {
             try await expect(250, wire, "MAIL FROM:<\(message.sender)>")

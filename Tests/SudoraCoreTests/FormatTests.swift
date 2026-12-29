@@ -86,7 +86,11 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual([draft.to, draft.cc, draft.subject], ["list@b.example", "c@b.example", "Re: Plan"])
         XCTAssertEqual(draft.references, ["m1@x", "m2@x"])
         XCTAssertTrue(draft.body.hasSuffix("> Line"))
-        XCTAssertTrue(draft.isBlank == false)
+        XCTAssertTrue(draft.isBlank, "A reply with nothing written isn’t worth keeping.")
+        XCTAssertEqual(Outgoing.endOfWriting(in: draft.body), draft.body.startIndex, "Writing starts above the quoted message.")
+        let edited = "Yes.\n" + draft.body
+        XCTAssertEqual(String(edited[..<Outgoing.endOfWriting(in: edited)]), "Yes.")
+        XCTAssertEqual(Outgoing.endOfWriting(in: "Hi "), "Hi ".index("Hi ".startIndex, offsetBy: 2))
     }
 
     static let invitation = """

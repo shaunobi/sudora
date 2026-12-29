@@ -120,6 +120,8 @@ final class ServerTests: XCTestCase {
         return try await database.threads(in: XCTUnwrap(folder))
     }
 
+    private func opened(_ threads: [MailThread]) throws -> Inbox { try XCTUnwrap(Inbox(threads: threads)) }
+
     private let designed = """
     --a\nContent-Type: multipart/alternative; boundary=b\n\n--b\nContent-Type: text/plain; charset=iso-8859-1
     Content-Transfer-Encoding: quoted-printable\n\nCaf=E9 menu\n--b\nContent-Type: text/html; charset=utf-8\n\n<p>Café <img src="cid:pic@x"></p>\n--b--
@@ -267,53 +269,6 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(calendars.map(\.name), ["Personal"])
     }
 
-    func testStageLimits() {
-        XCTAssertThrowsError(try Stage.reading.check(recipients: ["me@b.example"], own: "me@b.example"))
-        XCTAssertNoThrow(try Stage.testing.check(recipients: ["Me@b.example"], own: "me@b.example"))
-        XCTAssertThrowsError(try Stage.testing.check(recipients: ["me@b.example", "you@b.example"], own: "me@b.example"))
-        XCTAssertNoThrow(try Stage.testing.check(recipients: ["me@b.example", "Home@c.example"], own: "me@b.example", alsoAllowed: ["home@c.example"]))
-        XCTAssertThrowsError(try Stage.testing.check(recipients: ["home@c.example", "you@b.example"], own: "me@b.example", alsoAllowed: ["home@c.example"]))
-        XCTAssertThrowsError(try Stage.reading.check(recipients: ["home@c.example"], own: "me@b.example", alsoAllowed: ["home@c.example"]))
-        XCTAssertNoThrow(try Stage.full.check(recipients: ["you@b.example"], own: "me@b.example"))
-        func change(_ address: String, _ move: Move?) -> QueuedChange {
-            QueuedChange(folder: 1, key: "k", subject: "", name: "", address: address, unread: false, move: move)
-        }
-        XCTAssertNotNil(Stage.testing.refusal(for: change("you@b.example", .delete), own: "me@b.example"))
-        XCTAssertNil(Stage.testing.refusal(for: change("me@b.example", .delete), own: "me@b.example"))
-        XCTAssertNil(Stage.testing.refusal(for: change("you@b.example", nil), own: "me@b.example"))
-        XCTAssertNotNil(Stage.reading.refusal(for: change("me@b.example", nil), own: "me@b.example"))
-    }
-
-    func testTestAddressesAreReadFromTheDataFolder() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        XCTAssertEqual(Stage.testAddresses(in: folder), [])
-        try Data(" home@c.example \n\nnot an address\nwork@d.example\n".utf8).write(to: folder.appendingPathComponent("test-addresses.txt"))
-        XCTAssertEqual(Stage.testAddresses(in: folder), ["home@c.example", "work@d.example"])
-    }
-
-    #if CHANGES && !ANYONE
-    func testTestingVersionSendsOnlyToTestAddresses() async throws {
-        let server = try PracticeServer()
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let account = MailAccount(settings: server.settings, password: server.password, testAddresses: ["home@c.example"],
-                                  database: try MailDatabase(directory: folder)) { _ in }
-        await account.refresh()
-        var draft = Draft()
-        (draft.to, draft.cc, draft.bcc, draft.subject) = ("robin@studio.example, home@c.example", "", "you@b.example", "Test")
-        do { _ = try await account.send(draft); XCTFail() } catch { XCTAssertTrue(error is Stage.Refusal) }
-        var state = try await server.state()
-        XCTAssertTrue(state.sent.isEmpty)
-        draft.bcc = ""
-        let warning = try await account.send(draft)
-        XCTAssertNil(warning)
-        state = try await server.state()
-        XCTAssertEqual(state.sent.map(\.to), [["robin@studio.example", "home@c.example"]])
-    }
-    #endif
-
     #if !CHANGES
     func testReadingVersionRefusesEveryChange() async throws {
         let server = try PracticeServer()
@@ -336,7 +291,7 @@ final class ServerTests: XCTestCase {
     }
     #endif
 
-    #if ANYONE
+    #if CHANGES
     func testReviewedChangesReachTheServer() async throws {
         for arguments in [[], ["--no-move"]] {
             let server = try arguments.isEmpty ? PracticeServer() : PracticeServer("--no-move")
@@ -372,6 +327,98 @@ final class ServerTests: XCTestCase {
             XCTAssertEqual(threads.map(\.subject), ["Late", "Read"])
             XCTAssertEqual(reports.failures, [])
         }
+    }
+
+    func testSpamGoesToJunkAndComesBack() async throws {
+        let server = try PracticeServer()
+        try await server.mail("win@x", "You won")
+        let (account, database, reports) = try account(server)
+        await account.refresh()
+        var view = try await opened(inbox(database))
+        XCTAssertEqual(view.decide(.spam)?.action, .spam)
+        XCTAssertEqual(view.thread.move, .spam)
+        view.decide(.spam)
+        XCTAssertNil(view.thread.move, "The same key takes it back.")
+        view.decide(.spam)
+        try await database.save(view.take())
+        var outcome = try await account.apply(database.changes())
+        XCTAssertEqual(outcome.applied, 1)
+        await account.refresh()
+        var left = try await inbox(database)
+        XCTAssertTrue(left.isEmpty)
+        let folders = try await database.folders()
+        let junk = try XCTUnwrap(folders.first { $0.role == .junk })
+        view = try await opened(database.threads(in: junk))
+        XCTAssertEqual(view.decide(.notSpam)?.after.move, .inbox)
+        try await database.save(view.take())
+        outcome = try await account.apply(database.changes())
+        XCTAssertEqual(outcome.problems, [])
+        await account.refresh()
+        left = try await inbox(database)
+        XCTAssertEqual(left.map(\.subject), ["You won"])
+        XCTAssertEqual(reports.failures, [])
+        let state = try await server.state()
+        XCTAssertTrue(state.sent.isEmpty, "Marking spam never sends anything.")
+    }
+
+    func testQueuedMessageBecomesItsOwnThreadOnceSent() async throws {
+        let server = try PracticeServer()
+        try await server.mail("one@x", "One")
+        let (account, database, _) = try account(server)
+        await account.refresh()
+        let own = Address(name: "Robin Davis", email: server.settings.email)
+        var draft = Draft()
+        (draft.to, draft.subject, draft.body, draft.state) = ("you@b.example", "Plan", "Hello", .waiting)
+        try await database.save(draft)
+        let kept = try await database.drafts()
+        XCTAssertEqual(kept, [draft])
+        let rows = try await inbox(database).adding(kept, own: own, startingThreads: true)
+        let local = try XCTUnwrap(Inbox(threads: rows))
+        XCTAssertEqual(local.threads.map(\.subject), ["Plan", "One"])
+        XCTAssertEqual(local.queuedCount, 1)
+        XCTAssertTrue(local.changes.isEmpty)
+        var state = try await server.state()
+        XCTAssertTrue(state.sent.isEmpty)
+
+        _ = try await account.send(draft)
+        await account.refresh()
+        let sent = try await inbox(database)
+        XCTAssertEqual(sent.first { $0.subject == "Plan" }?.messages.map(\.id), [draft.key(own: own.email)])
+        XCTAssertEqual(sent.adding(kept, own: own, startingThreads: true).count, 2, "The sent copy replaces the local one.")
+        var list = UnreadFilter(keeping: [draft.key(own: own.email)])
+        XCTAssertEqual(Set(list.threads(sent).map(\.subject)), ["One", "Plan"])
+
+        try await server.mail("answer@x", "Re: Plan", minutes: 90, extra: "References: <\(draft.messageID(own: own.email))>\n")
+        await account.refresh()
+        var view = try await opened(inbox(database))
+        XCTAssertEqual(view.threads[0].messages.count, 2)
+        view.selectThread(view.threads[0].id)
+        view.decide(.archive)
+        try await database.save(view.take())
+        _ = try await account.apply(database.changes())
+        await account.refresh()
+        let left = try await inbox(database)
+        XCTAssertEqual(left.map(\.subject), ["One"], "An archived conversation doesn’t come back because of a sent reply.")
+        state = try await server.state()
+        XCTAssertEqual(state.sent.map(\.to), [["you@b.example"]])
+    }
+
+    func testSentMailCanBeDeletedFromTheMainList() async throws {
+        let server = try PracticeServer()
+        try await server.mail("mine@x", "Mine", from: "robin@studio.example", folder: "INBOX.Sent")
+        try await server.mail("reply@x", "Re: Gone", from: "robin@studio.example", extra: "References: <gone@x>\n", folder: "INBOX.Sent")
+        let (account, database, _) = try account(server)
+        await account.refresh()
+        var view = try await opened(inbox(database))
+        XCTAssertEqual(view.threads.map(\.subject), ["Mine"])
+        XCTAssertNil(view.decide(.spam))
+        XCTAssertNotNil(view.decide(.delete))
+        try await database.save(view.take())
+        let outcome = try await account.apply(database.changes())
+        XCTAssertEqual(outcome.applied, 1)
+        await account.refresh()
+        let left = try await inbox(database)
+        XCTAssertTrue(left.isEmpty)
     }
 
     func testChangesStopWhenTheFolderWasReplaced() async throws {

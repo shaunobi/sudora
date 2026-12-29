@@ -61,7 +61,6 @@ public actor MailAccount {
 
     public nonisolated let settings: AccountSettings
     private let password: String
-    private let testAddresses: [String]
     private let db: MailDatabase
     private let report: @Sendable (Event) -> Void
     private var client: IMAPClient?
@@ -70,11 +69,10 @@ public actor MailAccount {
     private var refreshing = false
     private var refreshAgain = false
 
-    public init(settings: AccountSettings, password: String, testAddresses: [String] = [], database: MailDatabase,
+    public init(settings: AccountSettings, password: String, database: MailDatabase,
                 report: @escaping @Sendable (Event) -> Void) {
         self.settings = settings
         self.password = password
-        self.testAddresses = testAddresses
         db = database
         self.report = report
     }
@@ -316,10 +314,6 @@ public actor MailAccount {
                 outcome.problems.append("“\(change.subject)” changed after you reviewed it, so it was left alone.")
                 continue
             }
-            if let refusal = Stage.current.refusal(for: change, own: settings.email) {
-                outcome.problems.append("“\(change.subject)”: \(refusal)")
-                continue
-            }
             guard let folder = folders.first(where: { $0.id == change.folder }) else { continue }
             do {
                 let uids = try await db.location(change.key, folder: change.folder)
@@ -355,7 +349,6 @@ public actor MailAccount {
                        calendar: CalendarSettings?, calendarPassword: String?) async throws -> String? {
         #if CHANGES
         guard let organizer = invitation.organizer else { throw MailError.missing("This invitation doesn’t say who to reply to.") }
-        try Stage.current.check(recipients: [organizer.email], own: settings.email, alsoAllowed: testAddresses)
         if let calendar, let calendarPassword {
             try await CalendarServer(user: calendar.user, password: calendarPassword)
                 .save(invitation, answer: answer, own: settings.email, in: calendar.calendar)
@@ -376,8 +369,7 @@ public actor MailAccount {
 
     #if CHANGES
     private func deliver(_ message: Outgoing.Message) async throws -> String? {
-        try await SMTPClient.send(message, own: settings.email, testAddresses: testAddresses, server: settings.outgoing,
-                                  user: settings.user, password: password)
+        try await SMTPClient.send(message, server: settings.outgoing, user: settings.user, password: password)
         do {
             let folders = try await db.folders()
             try await exclusive { try await $0.saveSent(message.copy, folders: folders) }

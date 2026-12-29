@@ -10,13 +10,12 @@ Use Xcode 26+ and macOS 26+ on an Apple silicon Mac with FileVault turned on.
 scripts/app.sh reading && open Sudora.app
 ```
 
-There are three builds. They share the same mail and settings on the Mac.
+There are two builds. They share the same mail and settings on the Mac.
 
 | Build | What it can do |
 | --- | --- |
 | `reading` (default) | Reads mail. The code that changes or sends mail isn’t compiled in. |
-| `testing` | Saves read marks. Sends only to your own address, plus any listed one per line in `test-addresses.txt` in the data folder. Archives and deletes only mail from your own address. |
-| `full` | Everything. |
+| `full` | Everything, including changing and sending mail. |
 
 The script signs the app with your Apple Development or Developer ID certificate if the Mac has one, so the Keychain recognizes each new build. Without one, macOS asks for access to the saved password after every build.
 
@@ -24,7 +23,9 @@ The script signs the app with your Apple Development or Developer ID certificate
 
 ## Reading and changing mail
 
-Newest mail is always on top. **Triage** lists the inbox threads that are unread when Sudora opens and starts on the oldest unread message. New mail joins the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** lists everything and visits every message, including your replies. In other folders, press ⌥T to list only unread threads.
+The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. In other folders, press ⌥T to list only unread threads.
+
+Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 
 Moving through mail never marks it read. Press M to mark a message read. A filled dot means unread, and an outlined dot means read.
 
@@ -32,7 +33,9 @@ The map on the right shows the whole thread, with the part on screen highlighted
 
 The mail server tells Sudora about new inbox mail right away if it supports IMAP IDLE. Sudora also checks every minute.
 
-Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash. Sudora never empties Trash.
+Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
+
+Messages are written in the reader, as part of their thread. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Quitting never sends anything.
 
 | Keys | Action |
 | --- | --- |
@@ -41,11 +44,13 @@ Changes to mail wait on your Mac, and threads to archive or delete carry a mark.
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
-| M · U · E · D · Space | Mark read, mark unread or read, archive thread, delete thread, tag. E or D again takes it back. |
+| M · U · Space | Mark read, mark unread or read, tag. |
+| E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
 | ⌘Z | Undo. |
-| $ | Review and save changes to the mail server. |
+| $ | Review, then save changes and send waiting messages. |
 | C · R · A · F | New message, reply, reply all, forward. |
-| ⌘↩ | Review and send. |
+| ⌘↩ · ↩ · Esc | Queue the message to send, edit an unsent message, close it and keep the draft. |
+| ⌥T · ⌥R | Show only unread threads, show every thread. |
 | / · G · ⌘R | Search all mail, go to a folder or draft, check for mail. |
 | V · O · I | Load images in this message, open the attachment, show the sending app. |
 | ⌘K or ? | Every command. |
@@ -60,7 +65,7 @@ Everything is in `~/Library/Application Support/Sudora`. Passwords are in the Ke
 
 ## Tests
 
-`swift test` runs against a practice mail and calendar server that starts on the Mac. Set `SUDORA_STAGE` to `testing` or `full` to test saving and sending.
+`swift test` runs against a practice mail and calendar server that starts on the Mac. Set `SUDORA_STAGE` to `full` to test saving and sending.
 
 ## Product direction
 

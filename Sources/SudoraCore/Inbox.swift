@@ -83,7 +83,7 @@ public struct Inbox: Sendable {
         self.unreadOnly = unreadOnly
         if startingOver { route = [] }
         let current = message.id
-        let place = focus.thread
+        let latest = thread.messages[0]
         let returning = contextAnchorID
         let untouched = landed && Self.waiting(message)
         guard load(rows) else { return false }
@@ -99,10 +99,15 @@ public struct Inbox: Sendable {
             focus = Position(thread: 0, message: 0)
             if heading == .forward { start(navigation) } else { focus = end(.forward) ?? focus }
         } else {
-            focus = entry(in: min(max(place - 1, 0), threads.count - 1))
+            focus = entry(in: threads.lastIndex { MailMessage.newer($0.messages[0], latest) } ?? 0)
             landed = true
         }
         return true
+    }
+
+    public mutating func navigate(_ navigation: Navigation) {
+        self.navigation = navigation
+        anchor = nil
     }
 
     public mutating func start(_ navigation: Navigation) {
@@ -122,7 +127,7 @@ public struct Inbox: Sendable {
 
     public var changes: [QueuedChange] {
         threads.flatMap { thread in
-            thread.messages.filter(\.queued).map {
+            thread.messages.filter { $0.queued && $0.draft == nil }.map {
                 QueuedChange(folder: $0.folder, key: $0.id, subject: thread.subject, name: $0.name, address: $0.address,
                              unread: $0.unread == $0.unreadOnServer ? nil : $0.unread, move: $0.move)
             }
@@ -274,7 +279,7 @@ public struct Inbox: Sendable {
         return move(to: Position(thread: focus.thread, message: focus.message + direction.rawValue), inContext: anchor != nil)
     }
 
-    public func canMove(_ kind: Move) -> Bool { thread.messages.contains(where: \.movable) }
+    public func canMove(_ kind: Move) -> Bool { thread.messages.contains { $0.movable && (kind != .spam || !$0.sent) } }
 
     @discardableResult
     public mutating func decide(_ action: Decision.Action, id: UUID = UUID(), at time: Date = .now) -> Decision? {
@@ -302,11 +307,16 @@ public struct Inbox: Sendable {
             }
             remember(id, [focus])
             setFlags(after, at: focus)
-        case .archive, .delete:
-            let kind: Move = action == .archive ? .archive : .delete
+        case .archive, .delete, .spam, .notSpam:
+            let kind: Move = switch action {
+            case .archive: .archive
+            case .spam: .spam
+            case .notSpam: .inbox
+            default: .delete
+            }
+            guard canMove(kind) else { return nil }
             let targets = thread.messages.indices.filter { thread.messages[$0].movable }
                 .map { Position(thread: focus.thread, message: $0) }
-            guard !targets.isEmpty else { return nil }
             let next = thread.move == kind ? nil : kind
             remember(id, targets)
             for target in targets {
@@ -317,7 +327,7 @@ public struct Inbox: Sendable {
         }
         log(action, id: id, at: time, before: before, after: message.flags)
         let decision = output.decisions.last
-        if thread.move != nil, action == .archive || action == .delete { leaveThread() }
+        if thread.move != nil, [.archive, .delete, .spam, .notSpam].contains(action) { leaveThread() }
         return decision
     }
 

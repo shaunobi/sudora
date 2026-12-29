@@ -5,8 +5,8 @@
 - Keep the codebase small. Look for code to delete as actively as you look for code to write.
 - Sudora has no third-party dependencies. Get explicit user approval before adding any dependency, including build or test tooling.
 - Express behavior through code and tests. Only add code comments that cite a specific external source.
-- Keep disk access, networking, parsing and model work off the UI thread. Test changes with `swift test` in all three builds: set `SUDORA_STAGE` to `reading`, `testing` and `full`.
-- Code that changes or sends mail goes inside `#if CHANGES`, so the `reading` build can’t contain it. Limits for the `testing` build live in `Stage.swift`.
+- Keep disk access, networking, parsing and model work off the UI thread. Test changes with `swift test` in both builds: set `SUDORA_STAGE` to `reading` and `full`.
+- Code that changes or sends mail goes inside `#if CHANGES`, so the `reading` build can’t contain it.
 - Never put real mail, addresses or passwords in code, tests, logs or commits.
 
 ## Product rules
@@ -18,8 +18,9 @@
 - The first version has no models. It records decisions on the Mac so later models have something to learn from.
 - Newest mail is on top. There is no other sorting.
 - Moving through mail never marks it read. M does. A filled dot means unread and an outlined dot means read, and nothing else marks mail as read.
-- The Triage list is fixed at launch. New mail joins it, and nothing leaves until changes are saved.
-- Changes reach the server only through **$** and a final confirmation. Delete always means move to Trash.
+- Think in threads. The main list is the inbox plus threads the user started, always by date. There is no title on it and no separate place for unsent mail.
+- The Triage list is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved.
+- Changes and new messages reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.
 
 ## Color palette

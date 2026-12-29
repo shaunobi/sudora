@@ -203,12 +203,14 @@ private extension MailKey {
         case 126: key = "↑"
         case 121: key = "Page Down"
         case 116: key = "Page Up"
+        case 36, 76: key = "↩"
+        case 51, 117: key = "⌫"
         case 115: key = "Home"
         case 119: key = "End"
         case 53: key = "Esc"
         case 49: key = "Space"
         default:
-            if let symbol = event.characters, "?$/[]".contains(symbol), symbol.count == 1, flags.intersection([.command, .option]).isEmpty {
+            if let symbol = event.characters, "?$!/[]".contains(symbol), symbol.count == 1, flags.intersection([.command, .option]).isEmpty {
                 self.init(symbol)
                 return
             }
@@ -254,7 +256,9 @@ struct MailKeys: NSViewRepresentable {
             guard let key = MailKey(event: event),
                   let action = MailAction.matching(key) else { return false }
             if key.key == "Space" && window.firstResponder is NSControl { return false }
-            if action == .returnToAnchor && !mail.canPerform(action) { return false }
+            if [.returnToAnchor, .edit].contains(action) && !mail.canPerform(action) {
+                return mail.editor == nil && !window.styleMask.contains(.fullScreen)
+            }
             if !event.isARepeat || action.repeatable { mail.perform(action) }
             return true
         }

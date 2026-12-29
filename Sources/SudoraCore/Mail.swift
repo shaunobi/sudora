@@ -17,7 +17,7 @@ public struct MailThread: Identifiable, Equatable, Sendable {
 }
 
 public enum Move: String, Codable, Sendable {
-    case archive, delete
+    case archive, delete, spam, inbox
 }
 
 public struct MailMessage: Identifiable, Equatable, Sendable {
@@ -40,12 +40,13 @@ public struct MailMessage: Identifiable, Equatable, Sendable {
     public let guess: AppGuess?
     public let unreadOnServer: Bool
     public internal(set) var flags: Flags
+    public internal(set) var draft: Draft.State?
 
     public var isNew: Bool { flags.isNew }
     public var unread: Bool { flags.unread }
     public var tagged: Bool { flags.tagged }
     public var move: Move? { flags.move }
-    public var queued: Bool { move != nil || unread != unreadOnServer }
+    public var queued: Bool { move != nil || unread != unreadOnServer || draft == .waiting }
 
     static func newer(_ a: Self, _ b: Self) -> Bool {
         a.date == b.date ? a.id > b.id : a.date > b.date

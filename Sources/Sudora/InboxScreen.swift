@@ -20,7 +20,8 @@ struct MailActionItems: View {
 @MainActor
 struct InboxScreen: View {
     @ObservedObject var mail: MailStore
-    @Environment(\.openWindow) private var openWindow
+    @AppStorage("Sudora.listWidth") var listWidth = 0.0
+    @State var resizing: CGFloat?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -49,7 +50,7 @@ struct InboxScreen: View {
                 switch panel {
                 case .commands: CommandChooser(mail: mail)
                 case .folders: FolderChooser(mail: mail)
-                case .review(let changes): ReviewPanel(changes: changes, mail: mail)
+                case .review(let changes, let sending): ReviewPanel(changes: changes, sending: sending, mail: mail)
                 case .calendar: CalendarPanel(mail: mail)
                 case .evidence: if let guess = mail.inbox?.message.guess { evidence(guess) }
                 }
@@ -62,6 +63,9 @@ struct InboxScreen: View {
                 Alert(title: Text("Remove the account from this Mac?"),
                       message: Text("This erases the downloaded mail, drafts, tags, unsaved changes and decision history on this Mac. Mail on the server isn’t touched."),
                       primaryButton: .destructive(Text("Remove")) { mail.removeAccount() }, secondaryButton: .cancel())
+            case .discard(let draft):
+                Alert(title: Text("Delete this unsent message?"), message: Text("It can’t be recovered."),
+                      primaryButton: .destructive(Text("Delete")) { mail.remove(draft) }, secondaryButton: .cancel())
             case .answer(let invitation, let answer):
                 Alert(title: Text(answer == .accept ? "Accept “\(invitation.title)”?" : "Decline “\(invitation.title)”?"),
                       message: Text("Sudora will email your reply to \(invitation.organizer?.full ?? "the organizer")"
@@ -71,10 +75,6 @@ struct InboxScreen: View {
             }
         }
         .onOpenURL { mail.write(to: $0) }
-        .onChange(of: mail.composing) {
-            if let id = mail.composing { openWindow(id: "compose", value: id) }
-            mail.composing = nil
-        }
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
@@ -95,7 +95,7 @@ struct InboxScreen: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .help("Triage keeps a list of unread mail until you save with $. Read through visits every message.")
+            .help("Triage lists unread threads and keeps them until you save with $. Read through lists every thread by date.")
             if mail.queued > 0 {
                 Button { mail.perform(.save) } label: {
                     Text("Save \(mail.queued.formatted())  $").fontWeight(.semibold).foregroundStyle(Color.ink)
@@ -127,9 +127,11 @@ struct InboxScreen: View {
                         .onSubmit { searchFocused = false }
                         .onExitCommand { mail.endSearch() }
                 } else {
-                    Button { mail.perform(.folders) } label: { Text(mail.title).font(.title2.bold()).lineLimit(1) }
-                        .buttonStyle(.plain)
-                        .help(MailAction.folders.hint)
+                    if let title = mail.title {
+                        Button { mail.perform(.folders) } label: { Text(title).font(.title2.bold()).lineLimit(1) }
+                            .buttonStyle(.plain)
+                            .help(MailAction.folders.hint)
+                    }
                 }
                 if let inbox {
                     HStack(spacing: 5) {
@@ -188,8 +190,9 @@ struct InboxScreen: View {
     func messages(_ inbox: Inbox) -> some View {
         ScrollView {
             VStack(spacing: 0) {
-                ForEach(inbox.thread.messages) { message in
-                    let focused = message.id == inbox.message.id
+                let editor = mail.editor
+                ForEach(inbox.thread.messages.filter { editor == nil || $0.id != inbox.message.id }) { message in
+                    let focused = message.id == (editor?.replyingTo ?? inbox.message.id)
                     MessageRow(message: message, focused: focused, mail: mail)
                         .background {
                             if focused { ScrollProbe(handle: mail.reader, messageID: message.id) }
@@ -203,6 +206,11 @@ struct InboxScreen: View {
 
     func shortcuts(_ inbox: Inbox?) -> some View {
         HStack(spacing: 16) {
+            if mail.editor != nil {
+                hint("⌘↩", "Queue to send")
+                hint("Esc", "Close and keep the draft")
+                hint("⇧⌘A", "Attach")
+            } else {
             hint("K J", inbox?.contextAnchorID != nil ? "In thread" : "Messages")
             hint("M", "Read")
             hint("U", "Unread")
@@ -213,11 +221,13 @@ struct InboxScreen: View {
             hint("/", "Search")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {
+                    hint("!", "Spam")
                     hint("G", "Folders")
                     hint("[ ]", "In thread")
                     hint("↑↓", "Scroll")
                 }
                 Color.clear.frame(width: 0, height: 1)
+            }
             }
             Spacer()
             Button { mail.perform(.commands) } label: { hint("⌘K", "Commands") }

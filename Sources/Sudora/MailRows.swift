@@ -43,22 +43,40 @@ struct UnreadDot: View {
 }
 
 struct QueuedMark: View {
-    let move: Move
+    let text: String
+    let symbol: String
+    let fill: Color
+    var ink = Color.white
+
+    init?(_ messages: [MailMessage]) {
+        if let move = messages.lazy.compactMap(\.move).first {
+            (text, symbol, fill) = switch move {
+            case .archive: ("Archive", "archivebox.fill", .violet)
+            case .delete: ("Delete", "trash.fill", .rose)
+            case .spam: ("Spam", "xmark.bin.fill", .ink)
+            case .inbox: ("Not spam", "tray.fill", .deepTurquoise)
+            }
+        } else if let state = messages.lazy.compactMap(\.draft).first(where: { $0 != .sent }) {
+            (text, symbol) = switch state {
+            case .waiting: ("Waiting to send", "clock.fill")
+            case .sending: ("Sending", "paperplane.fill")
+            default: ("Draft", "pencil")
+            }
+            (fill, ink) = (state == .writing ? .paleTurquoise : .amber, .ink)
+        } else { return nil }
+    }
 
     var body: some View {
-        let text = move == .archive ? "Archive" : "Delete"
         HStack(spacing: 4) {
-            Image(systemName: move == .archive ? "archivebox.fill" : "trash.fill")
+            Image(systemName: symbol)
             Text(text)
         }
         .font(.caption2.weight(.semibold))
-        .foregroundStyle(.white)
+        .foregroundStyle(ink)
         .padding(.horizontal, 6).frame(height: 17)
-        .background(move == .archive ? Color.violet : .rose, in: Capsule())
+        .background(fill, in: Capsule())
         .fixedSize()
-        .help("Waiting to be saved to the mail server. Press $ to review.")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Not saved yet: " + text.lowercased())
+        .help(text == "Draft" ? "Not finished. Press Return to edit it." : "Waiting. Press $ to review and send or save.")
     }
 }
 
@@ -74,7 +92,7 @@ private struct Indicators: View {
         if messages.contains(where: \.tagged) {
             Image(systemName: "tag.fill").font(.caption).foregroundStyle(ink).accessibilityLabel("Tagged")
         }
-        if let move = messages.lazy.compactMap(\.move).first { QueuedMark(move: move) }
+        QueuedMark(messages)
         UnreadDot(unread: messages.contains(where: \.unread), selected: selected)
     }
 }
@@ -212,6 +230,12 @@ struct MessageRow: View {
                 mail.reader.release(message.id)
             } pictured: { mail.pictures.set(message.id, $0) } mailto: { mail.write(to: $0) }
             if !content.attachments.isEmpty { attachments(content.attachments) }
+            if message.draft != nil, mail.canPerform(.edit) {
+                HStack {
+                    Button("Edit (↩)") { mail.perform(.edit) }
+                    Button("Delete (D)") { mail.perform(.delete) }
+                }
+            }
         } else {
             ProgressView().controlSize(.small)
         }

@@ -20,8 +20,8 @@ enum MailAction: CaseIterable {
     case forward, backward, newest, oldest, upThread, downThread, older, newer, returnToAnchor
     case pageDown, pageUp, jumpDown, jumpUp, down, up, freePageDown, freePageUp
     case listDown, listUp, listPageDown, listPageUp
-    case markRead, toggleRead, archive, delete, tag, undo, save
-    case compose, reply, replyAll, forwardMail
+    case markRead, toggleRead, archive, delete, spam, tag, undo, save
+    case compose, edit, reply, replyAll, forwardMail
     case images, openAttachment, accept, decline, sender
     case search, folders, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
 
@@ -71,7 +71,8 @@ enum MailAction: CaseIterable {
         case .markRead: Spec(.message, "Mark read", MailKey("M"))
         case .toggleRead: Spec(.message, "Mark unread or read", MailKey("U"))
         case .archive: Spec(.message, "Archive thread", MailKey("E"))
-        case .delete: Spec(.message, "Delete thread", MailKey("D"))
+        case .delete: Spec(.message, "Delete thread or unsent message", MailKey("D"), MailKey("⌫"))
+        case .spam: Spec(.message, "Mark thread as spam or not spam", MailKey("!"))
         case .tag: Spec(.message, "Tag or untag message", MailKey("Space"), MailKey("T"))
         case .undo: Spec(.message, "Undo last change", MailKey("Z", command: true))
         case .images: Spec(.message, "Load images in this message", MailKey("V"))
@@ -80,14 +81,15 @@ enum MailAction: CaseIterable {
         case .decline: Spec(.message, "Decline invitation")
         case .sender: Spec(.message, "Show sending app", MailKey("I"))
         case .compose: Spec(.write, "New message", MailKey("C"), MailKey("N", command: true))
+        case .edit: Spec(.write, "Edit unsent message", MailKey("↩"))
         case .reply: Spec(.write, "Reply", MailKey("R"))
         case .replyAll: Spec(.write, "Reply all", MailKey("A"))
         case .forwardMail: Spec(.write, "Forward", MailKey("F"))
-        case .save: Spec(.mailbox, "Save changes to the mail server…", MailKey("$"))
+        case .save: Spec(.mailbox, "Save changes and send waiting messages…", MailKey("$"))
         case .search: Spec(.mailbox, "Search all mail", MailKey("/"))
         case .folders: Spec(.mailbox, "Go to folder or draft…", MailKey("G"))
-        case .startReadThrough: Spec(.mailbox, "Read through every message", MailKey("R", option: true))
-        case .startTriage: Spec(.mailbox, "Triage unread mail from the oldest", MailKey("T", option: true))
+        case .startReadThrough: Spec(.mailbox, "Show every thread", MailKey("R", option: true))
+        case .startTriage: Spec(.mailbox, "Show only unread threads", MailKey("T", option: true))
         case .refresh: Spec(.mailbox, "Check for new mail", MailKey("R", command: true))
         case .commands: Spec(.mailbox, "Find commands and shortcuts", MailKey("K", command: true), MailKey("?"))
         case .calendar: Spec(.mailbox, "Connect a calendar…")
