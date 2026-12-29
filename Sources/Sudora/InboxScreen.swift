@@ -142,7 +142,7 @@ struct InboxScreen: View {
                     HStack(spacing: 5) {
                         if let inbox {
                             UnreadDot()
-                            Text("\(inbox.unreadCount.formatted()) unread")
+                            if mail.unreadOnly == nil || mail.searching { Text("\(inbox.unreadCount.formatted()) unread") }
                             if inbox.taggedCount > 0, mail.unreadOnly == nil { Text("·"); Text("\(inbox.taggedCount.formatted()) tagged") }
                         } else {
                             Text(mail.searching && mail.query.isEmpty ? "Type to search. Return moves to the results."
@@ -151,7 +151,7 @@ struct InboxScreen: View {
                         if mail.unreadOnly != nil, !mail.searching {
                             Button { mail.perform(.unreadOnly) } label: {
                                 HStack(spacing: 4) {
-                                    Text("Unread only").fontWeight(.medium)
+                                    Text((mail.inbox.map { $0.unreadCount.formatted() + " unread" } ?? "Unread") + " only").fontWeight(.medium).lineLimit(1)
                                     Image(systemName: "xmark").font(.caption2.bold())
                                 }
                                 .foregroundStyle(Color.deepTurquoise)
