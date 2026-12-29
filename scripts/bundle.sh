@@ -4,7 +4,11 @@ cd "${0:A:h}/.."
 export SUDORA_STAGE=${1:?}
 swift build -c release --product Sudora --scratch-path ".build/app-$SUDORA_STAGE"
 app=${2:?}
-mkdir -p $app/Contents/MacOS $app/Contents/Resources
+mkdir -p $app/Contents/MacOS $app/Contents/Resources $app/Contents/Frameworks
+sparkle=$app/Contents/Frameworks/Sparkle.framework
+rm -rf $sparkle
+ditto ".build/app-$SUDORA_STAGE/release/Sparkle.framework" $sparkle
+rm -rf $sparkle/XPCServices $sparkle/Versions/B/XPCServices
 cp Icon/Sudora.icns $app/Contents/Resources/Sudora.icns
 rm -f $app/Contents/MacOS/Sudora
 cp ".build/app-$SUDORA_STAGE/release/Sudora" $app/Contents/MacOS/Sudora
@@ -34,3 +38,4 @@ cat > $app/Contents/Info.plist <<'PLIST'
 </plist>
 PLIST
 plutil -replace CFBundleVersion -string $(date +%Y%m%d.%H%M%S) $app/Contents/Info.plist
+cp ".build/app-$SUDORA_STAGE/artifacts/sparkle/Sparkle/LICENSE" "$app/Contents/Resources/Sparkle License.txt"

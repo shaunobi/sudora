@@ -1,6 +1,6 @@
 # Sudora
 
-Sudora is a keyboard-first mail client for macOS. It connects directly to your own IMAP and SMTP servers, keeps your mail on your Mac, and adds meetings you accept to an ownCloud, Nextcloud or other CalDAV calendar. It has no third-party dependencies.
+Sudora is a keyboard-first mail client for macOS. It connects directly to your own IMAP and SMTP servers, keeps your mail on your Mac, and adds meetings you accept to an ownCloud, Nextcloud or other CalDAV calendar. Its only third-party dependency is [Sparkle](https://sparkle-project.org), which installs updates.
 
 ## Build and run
 
@@ -20,6 +20,14 @@ There are two builds. They share the same mail and settings on the Mac.
 The script signs the app with your Apple Development or Developer ID certificate if the Mac has one, so the Keychain recognizes each new build. Without one, macOS asks for access to the saved password after every build.
 
 `swift run Sudora` also works. Set `SUDORA_STAGE` to choose the build and `SUDORA_HOME` to use a different data folder. “Look around with sample mail” opens 18 fictional conversations without an account.
+
+## Install and update
+
+Download `Sudora.dmg` from the [latest release](https://github.com/shaunobi/sudora/releases/latest), open it, and drag Sudora to Applications. It needs macOS 26+ on Apple silicon with FileVault turned on.
+
+An installed copy looks for a new version every hour, downloads it, and switches to it the next time you quit. “Check for Updates…” in the Sudora menu looks right away. Updates replace only the app, so mail, drafts and unsaved changes stay. Copies built with `scripts/app.sh` never update themselves.
+
+Every push to `main` that changes more than documents is tested, signed, checked by Apple and released by GitHub. `scripts/update-test.sh` checks that an installed copy can replace itself.
 
 ## Reading and changing mail
 
@@ -75,5 +83,5 @@ None of this is built yet.
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
 - Show the calendar itself, with shared availability.
-- Support Google and Microsoft accounts, and package the app for download.
+- Support Google and Microsoft accounts.
 - Predict decisions with a System 1 model, one that makes fast, intuitive judgments. Kev and Laya are two examples. Compare them and future models on the same real decisions, separate from sample data. Give each model only the context available before the action. Match predictions by decision ID and model version.

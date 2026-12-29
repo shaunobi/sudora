@@ -19,5 +19,9 @@ let package = Package(
 )
 
 #if os(macOS)
-package.targets.append(.executableTarget(name: "Sudora", dependencies: ["SudoraCore"], swiftSettings: settings))
+package.dependencies.append(.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1"))
+package.targets.append(.executableTarget(name: "Sudora",
+                                         dependencies: ["SudoraCore", .product(name: "Sparkle", package: "Sparkle")],
+                                         swiftSettings: settings,
+                                         linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]))
 #endif
