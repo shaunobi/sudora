@@ -36,7 +36,7 @@ enum MailPanel: Identifiable {
     }
 
     @Published private(set) var phase = Phase.opening
-    @Published private(set) var inbox: Inbox?
+    @Published private(set) var inbox: Inbox? { didSet { if inbox != nil { showBadge() } } }
     @Published private(set) var folders: [MailFolder] = []
     @Published private(set) var folder: MailFolder?
     @Published private(set) var drafts: [Draft] = []
@@ -303,9 +303,14 @@ enum MailPanel: Identifiable {
         inbox = next
         leaveEditorIfMoved()
         loadContents()
-        if !searching, phase == .ready, folder?.role == .inbox {
-            NSApp.dockTile.badgeLabel = inbox.flatMap { $0.newCount > 0 ? $0.newCount.formatted() : nil }
-        }
+        if next == nil { showBadge() }
+    }
+
+    private func showBadge() {
+        guard phase == .ready, isMainList else { return }
+        let unread = inbox?.unreadCount ?? 0
+        let label = unread > 0 ? unread.formatted() : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
     private func switchSource() {
