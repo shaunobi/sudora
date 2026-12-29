@@ -9,8 +9,8 @@ final class InboxTests: XCTestCase {
 
     private func assertCounts(_ inbox: Inbox, file: StaticString = #filePath, line: UInt = #line) {
         let all = inbox.threads.flatMap(\.messages)
-        XCTAssertEqual([inbox.newCount, inbox.unreadCount, inbox.queuedCount],
-                       [all.filter(\.isNew).count, all.filter(\.unread).count, all.filter(\.queued).count], file: file, line: line)
+        XCTAssertEqual([inbox.unreadCount, inbox.queuedCount],
+                       [all.filter(\.unread).count, all.filter(\.queued).count], file: file, line: line)
     }
 
     func testOpensOldestUnreadMessageWithNewestThreadOnTop() throws {
@@ -18,7 +18,7 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(inbox.threads.count, 18)
         XCTAssertEqual(inbox.threads.map { $0.messages[0].date }, inbox.threads.map { $0.messages[0].date }.sorted(by: >))
         XCTAssertEqual(inbox.message.id, "training-1")
-        XCTAssertEqual([inbox.newCount, inbox.unreadCount, inbox.queuedCount], [6, 10, 0])
+        XCTAssertEqual([inbox.unreadCount, inbox.queuedCount], [10, 0])
     }
 
     func testMovingNeverMarksReadAndMarkingReadKeepsThePlace() throws {
@@ -30,7 +30,7 @@ final class InboxTests: XCTestCase {
             inbox.moveMessage(1)
             inbox.page(.backward)
             inbox.selectThread("timeline")
-            XCTAssertEqual([inbox.unreadCount, inbox.newCount, inbox.queuedCount], [10, 6, 0])
+            XCTAssertEqual([inbox.unreadCount, inbox.queuedCount], [10, 0])
             let output = inbox.take()
             XCTAssertTrue(output.edited.isEmpty && output.decisions.isEmpty)
         }
@@ -99,7 +99,7 @@ final class InboxTests: XCTestCase {
     func testOpensOnTheOldestUnreadEvenWhenNothingIsNew() throws {
         let all = try SampleMail().threads
         var inbox = try XCTUnwrap(Inbox(threads: marked(all, unread: ["visit-1", "drawings-1", "timeline-1"])))
-        XCTAssertEqual(inbox.newCount, 0)
+        XCTAssertFalse(inbox.threads.flatMap(\.messages).contains(where: \.isNew))
         XCTAssertEqual(inbox.message.id, "drawings-1")
         XCTAssertTrue(inbox.message.unread)
         XCTAssertTrue(inbox.refresh(marked(all, unread: ["visit-1", "timeline-1"])))

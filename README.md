@@ -38,7 +38,7 @@ Every push to `main` that changes more than documents is tested, signed, checked
 
 ## Reading and changing mail
 
-The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. In other folders, press ⌥T to list only unread threads.
+The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. The unread number above the list is also on the Dock icon. In other folders, press ⌥T to list only unread threads.
 
 Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 

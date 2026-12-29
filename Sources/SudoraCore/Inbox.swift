@@ -40,7 +40,6 @@ public struct Inbox: Sendable {
     public var message: MailMessage { thread.messages[focus.message] }
     public var contextAnchorID: String? { anchor.map { item(at: $0).id } }
     public var canUndo: Bool { !history.isEmpty }
-    public private(set) var newCount = 0
     public private(set) var unreadCount = 0
     public private(set) var queuedCount = 0
 
@@ -64,7 +63,7 @@ public struct Inbox: Sendable {
         arrivalIndex = Dictionary(arrivalOrder.enumerated().map { i, p in
             (rows[p.thread].messages[p.message].id, i)
         }, uniquingKeysWith: { first, _ in first })
-        (newCount, unreadCount, queuedCount) = (0, 0, 0)
+        (unreadCount, queuedCount) = (0, 0)
         for message in rows.lazy.flatMap(\.messages) {
             count(message, 1)
             if !message.sent, message.unread || message.unreadOnServer { route.insert(message.id) }
@@ -75,7 +74,6 @@ public struct Inbox: Sendable {
     private static func waiting(_ message: MailMessage) -> Bool { message.unread && !message.sent }
 
     private mutating func count(_ message: MailMessage, _ amount: Int) {
-        if message.isNew { newCount += amount }
         if message.unread { unreadCount += amount }
         if message.queued { queuedCount += amount }
     }
