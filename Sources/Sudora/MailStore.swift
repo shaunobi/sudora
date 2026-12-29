@@ -35,7 +35,9 @@ enum MailPanel: Identifiable {
     @Published private(set) var status = ""
     @Published private(set) var queued = 0
     @Published private(set) var busy = false
-    @Published private(set) var unreadOnly: UnreadFilter?
+    @Published private(set) var navigation = UserDefaults.standard.string(forKey: navigationKey)
+        .flatMap(Inbox.Navigation.init(rawValue:)) ?? .triage
+    @Published private(set) var arrived: [String: String] = [:]
     @Published private(set) var revealList = 0
     @Published private(set) var calendar: CalendarSettings?
     @Published var panel: MailPanel?
@@ -47,11 +49,12 @@ enum MailPanel: Identifiable {
 
     let list = ScrollHandle()
     let reader = ScrollHandle()
+    let pictures = ThreadPictures()
     private(set) var settings: AccountSettings?
     private(set) var pending: Task<Void, Never>?
     private var database: MailDatabase?
     private var account: MailAccount?
-    private var sample: SampleMail?
+    private var sample: [MailThread] = []
     private var anchor: (reader: CGFloat, list: CGFloat)?
     private var queuedCommand: MailAction?
     private var edits = 0
@@ -60,7 +63,12 @@ enum MailPanel: Identifiable {
     private var reloadAgain = false
     private var polling: Task<Void, Never>?
     private var searchDelay: Task<Void, Never>?
-    private let navigationKey = "Sudora.navigation"
+    private var arrivalNotice: Task<Void, Never>?
+    private var lists: [Int64: UnreadFilter] = [:]
+    private var listsAreFixed = false
+    private var startingOver = false
+    private var triaging = true
+    private static let navigationKey = "Sudora.navigation"
     static let home = ProcessInfo.processInfo.environment["SUDORA_HOME"].map { URL(fileURLWithPath: $0) }
         ?? URL.applicationSupportDirectory.appendingPathComponent("Sudora")
 
@@ -69,9 +77,7 @@ enum MailPanel: Identifiable {
     var title: String { searching ? "Search" : phase == .sample ? "Sample mail" : folder?.name ?? "Inbox" }
     var isModal: Bool { panel != nil || question != nil }
 
-    private var navigation: Inbox.Navigation {
-        UserDefaults.standard.string(forKey: navigationKey).flatMap(Inbox.Navigation.init(rawValue:)) ?? .triage
-    }
+    var unreadOnly: Bool { triaging && navigation == .triage && !searching }
 
     private func open() async {
         do {
@@ -104,9 +110,10 @@ enum MailPanel: Identifiable {
         try Keychain.save(password, service: "mail", account: settings.user)
         try await database.set("account", settings)
         self.settings = settings
-        sample = nil
         inbox = nil
         contents = [:]
+        lists = [:]
+        listsAreFixed = false
         problem = nil
         phase = .ready
         let previous = account
@@ -123,16 +130,21 @@ enum MailPanel: Identifiable {
     func openSample() {
         do {
             let mail = try SampleMail()
-            sample = mail
+            sample = mail.threads
             contents = mail.contents
+            lists = [:]
             phase = .sample
-            inbox = Inbox(threads: mail.threads, navigation: navigation)
-            if let inbox { reader.reveal(inbox.message.id, at: .top) }
+            showSample()
         } catch { problem = error.localizedDescription }
     }
 
+    private func showSample() {
+        let edited = Dictionary((inbox?.threads ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        sample = sample.map { edited[$0.id] ?? $0 }
+        show(listed(sample, in: 0))
+    }
+
     func leaveSample() {
-        sample = nil
         inbox = nil
         contents = [:]
         queued = 0
@@ -144,7 +156,7 @@ enum MailPanel: Identifiable {
         Task {
             await account?.close()
             account = nil
-            unreadOnly = nil
+            lists = [:]
             if let settings { Keychain.delete(service: "mail", account: settings.user) }
             if let calendar { Keychain.delete(service: "calendar", account: calendar.user) }
             do { try await database?.erase() } catch { problem = error.localizedDescription }
@@ -168,6 +180,7 @@ enum MailPanel: Identifiable {
         self.account = account
         polling?.cancel()
         polling = Task {
+            async let _ = account.watch()
             while !Task.isCancelled {
                 await account.refresh()
                 try? await Task.sleep(for: .seconds(60))
@@ -180,13 +193,22 @@ enum MailPanel: Identifiable {
         switch event {
         case .changed:
             reload()
+        case .arrived(let mail):
+            arrived.merge(mail) { $1 }
+            arrivalNotice?.cancel()
+            arrivalNotice = Task {
+                try? await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled { arrived = [:] }
+            }
         case .progress(let name, let done, let total):
             status = "Downloading \(name): \(done.formatted()) of \(total.formatted())"
         case .idle:
             status = "Checked " + Date.now.formatted(date: .omitted, time: .shortened)
+            listsAreFixed = true
             reload()
         case .failed(let text):
             status = "Showing saved mail. " + text
+            listsAreFixed = true
         }
     }
 
@@ -206,7 +228,7 @@ enum MailPanel: Identifiable {
                         : place == nil ? [] : try await database.threads(in: place!)
                     let count = try await database.changes().count
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
-                    let shown = searching ? rows : unreadOnly?.threads(rows) ?? rows
+                    let shown = searching ? rows : place.map { listed(rows, in: $0.id) } ?? rows
                     self.folders = folders
                     if folder == nil { folder = place }
                     queued = count
@@ -218,18 +240,28 @@ enum MailPanel: Identifiable {
         }
     }
 
+    private func listed(_ rows: [MailThread], in folder: Int64) -> [MailThread] {
+        var list = listsAreFixed || phase == .sample ? lists[folder] ?? UnreadFilter() : UnreadFilter()
+        let unread = list.threads(rows)
+        lists[folder] = list
+        return unreadOnly ? unread : rows
+    }
+
     private func show(_ rows: [MailThread]) {
         var next = inbox
-        if next == nil || !next!.refresh(rows) {
-            next = Inbox(threads: rows, navigation: searching ? .readThrough : navigation, atOldestUnread: !searching)
+        defer { startingOver = false }
+        if next == nil || !next!.refresh(rows, unreadOnly: unreadOnly, startingOver: startingOver) {
+            next = Inbox(threads: rows, navigation: searching ? .readThrough : navigation, atOldestUnread: !searching,
+                         unreadOnly: unreadOnly)
             if let next { reader.reveal(next.message.id, at: .top) }
             revealList += 1
         } else if next!.message.id != inbox!.message.id {
             reader.reveal(next!.message.id, at: .top)
+            if next!.thread.id != inbox!.thread.id, phase == .ready { contents = [:] }
         }
         inbox = next
         loadContents()
-        if !searching, folder?.role == .inbox {
+        if !searching, phase == .ready, folder?.role == .inbox {
             NSApp.dockTile.badgeLabel = inbox.flatMap { $0.newCount > 0 ? $0.newCount.formatted() : nil }
         }
     }
@@ -245,7 +277,7 @@ enum MailPanel: Identifiable {
     func go(to folder: MailFolder) {
         panel = nil
         self.folder = folder
-        unreadOnly = nil
+        triaging = folder.role == .inbox
         searching = false
         query = ""
         switchSource()
@@ -314,20 +346,20 @@ enum MailPanel: Identifiable {
         }
     }
 
-    private func toggleUnreadOnly() {
-        if unreadOnly == nil {
-            unreadOnly = UnreadFilter()
-            if inbox?.thread.messages.contains(where: \.unread) != true { switchSource(); return }
-        } else {
-            unreadOnly = nil
+    private func begin(_ next: Inbox.Navigation) {
+        let filtered = unreadOnly
+        navigation = next
+        UserDefaults.standard.set(next.rawValue, forKey: Self.navigationKey)
+        if next == .triage { triaging = true }
+        if searching { endSearch(); return }
+        if var value = inbox {
+            value.start(next)
+            update(value, reveal: true)
         }
+        guard filtered != unreadOnly || inbox == nil else { return }
         source += 1
         revealList += 1
-        reload()
-    }
-
-    func title(of action: MailAction) -> String {
-        action == .unreadOnly && unreadOnly != nil ? "Stop filtering to unread" : action.hint
+        if phase == .sample { showSample() } else { reload() }
     }
 
     func canPerform(_ action: MailAction) -> Bool {
@@ -335,20 +367,20 @@ enum MailPanel: Identifiable {
     }
 
     func enabled(_ action: MailAction) -> Bool {
-        if phase == .sample, [.search, .folders, .unreadOnly, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
+        if phase == .sample, [.search, .folders, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
         if action == .save { return queued > 0 && !busy }
-        if action == .unreadOnly { return !searching }
         if action.worksWithoutMail { return true }
         guard let inbox else { return false }
         let content = contents[inbox.message.id]
         switch action {
+        case .markRead: return inbox.message.unread && !inbox.message.sent
         case .toggleRead: return !inbox.message.sent
         case .archive: return inbox.canMove(.archive) && (searching || folder?.role != .archive)
         case .delete: return inbox.canMove(.delete)
         case .sender: return inbox.message.guess != nil
         case .forward: return inbox.canStep(.forward)
-        case .jumpDown: return inbox.canPage(.forward)
-        case .jumpUp: return inbox.canPage(.backward)
+        case .jumpDown: return inbox.canPage(.backward)
+        case .jumpUp: return inbox.canPage(.forward)
         case .backward: return inbox.canStep(.backward)
         case .downThread: return inbox.threads.last?.id != inbox.thread.id
         case .upThread: return inbox.threads.first?.id != inbox.thread.id
@@ -389,7 +421,7 @@ enum MailPanel: Identifiable {
         perform(action)
     }
 
-    private func update(_ value: Inbox, backward: Bool = false, reveal: Bool = false) {
+    private func update(_ value: Inbox, atBottom: Bool = false, reveal: Bool = false) {
         var next = value
         commit(&next)
         let previous = inbox
@@ -402,7 +434,7 @@ enum MailPanel: Identifiable {
             reader.reveal(next.message.id, at: .saved(point.reader))
             list.scroll(to: point.list)
         } else if reveal || previous?.message.id != next.message.id {
-            reader.reveal(next.message.id, at: backward ? .bottom : .top)
+            reader.reveal(next.message.id, at: atBottom ? .bottom : .top)
             if reveal || previous?.thread.id != next.thread.id { revealList += 1 }
         }
         if next.contextAnchorID == nil { anchor = nil }
@@ -418,7 +450,8 @@ enum MailPanel: Identifiable {
         case .removeAccount: question = .removeAccount; return
         case .compose: write(Draft()); return
         case .save: review(); return
-        case .unreadOnly: toggleUnreadOnly(); return
+        case .startReadThrough: begin(.readThrough); return
+        case .startTriage: begin(.triage); return
         case .refresh:
             guard let account else { problem = "Choose “Change sign-in or servers” to sign in again."; return }
             status = "Checking for mail…"
@@ -436,10 +469,10 @@ enum MailPanel: Identifiable {
         case .listDown, .listUp, .listPageDown, .listPageUp: list.scroll(action); return
         case .down, .up, .freePageDown, .freePageUp: reader.scroll(action); return
         case .pageDown, .pageUp:
-            let direction: Inbox.Direction = action == .pageDown ? .forward : .backward
+            let direction: Inbox.Direction = action == .pageDown ? .backward : .forward
             guard reader.pageReachedBoundary(direction, of: value.message.id), value.page(direction) else { return }
-        case .jumpDown: value.page(.forward)
-        case .jumpUp: value.page(.backward)
+        case .jumpDown: value.page(.backward)
+        case .jumpUp: value.page(.forward)
         case .sender: panel = .evidence; return
         case .images: imagesAllowed.insert(value.message.id); return
         case .openAttachment:
@@ -449,9 +482,6 @@ enum MailPanel: Identifiable {
         case .reply: respond(.reply, value.message); return
         case .replyAll: respond(.replyAll, value.message); return
         case .forwardMail: respond(.forward, value.message); return
-        case .startReadThrough, .startTriage:
-            value.start(action == .startReadThrough ? .readThrough : .triage)
-            UserDefaults.standard.set(value.navigation.rawValue, forKey: navigationKey)
         case .forward: value.step(.forward)
         case .backward: value.step(.backward)
         case .downThread: value.moveThread(1)
@@ -461,15 +491,14 @@ enum MailPanel: Identifiable {
         case .returnToAnchor:
             if value.contextAnchorID == nil { endSearch(); return }
             value.returnToAnchor()
-        case .toggleRead: value.decide(.toggleRead)
+        case .markRead, .toggleRead: value.decide(.toggleRead)
         case .archive: value.decide(.archive)
         case .delete: value.decide(.delete)
         case .tag: value.decide(.tag)
         case .undo: value.decide(.undo)
         default: return
         }
-        update(value, backward: action == .backward || action == .pageUp,
-               reveal: [.startReadThrough, .startTriage, .undo].contains(action))
+        update(value, atBottom: action == .pageUp, reveal: action == .undo)
     }
 
     private func review() {
@@ -502,6 +531,7 @@ enum MailPanel: Identifiable {
                     problem = "\(changes.count - outcome.applied) not saved. " + outcome.problems.prefix(3).joined(separator: " ")
                 }
                 edits += 1
+                if outcome.applied > 0 { (lists, startingOver) = ([:], true) }
                 inbox?.forgetHistory()
                 reload()
                 await account.refresh()

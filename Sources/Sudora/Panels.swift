@@ -75,7 +75,7 @@ struct CommandChooser: View {
 
     var body: some View {
         Chooser(prompt: "Find a command", choices: MailAction.allCases.map { action in
-            Choice(id: action.title, title: action == .unreadOnly ? mail.title(of: action) : action.title, detail: action.shortcut, enabled: mail.enabled(action)) { mail.choose(action) }
+            Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: mail.enabled(action)) { mail.choose(action) }
         }) { mail.panel = nil }
     }
 }

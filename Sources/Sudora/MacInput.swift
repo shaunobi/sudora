@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 import SudoraCore
 
+@MainActor final class ReaderPlace: ObservableObject {
+    @Published fileprivate(set) var id: String?
+    fileprivate(set) var top: CGFloat = 0
+    fileprivate(set) var bottom: CGFloat = 0
+}
+
 @MainActor final class ScrollHandle: NSObject, ObservableObject {
     enum Landing { case top, bottom, saved(CGFloat) }
 
@@ -11,6 +17,7 @@ import SudoraCore
     private var landing: (id: String, target: Landing)?
     private var refreshPending = false
     private var held: String?
+    let place = ReaderPlace()
 
     @Published private(set) var moreAbove = false
     @Published private(set) var moreBelow = false
@@ -109,10 +116,16 @@ import SudoraCore
             }
         }
         guard let current = geometry() else { return }
-        let above = destination(.backward, current) != nil
-        let below = destination(.forward, current) != nil
+        let above = destination(.forward, current) != nil
+        let below = destination(.backward, current) != nil
         if moreAbove != above { moreAbove = above }
         if moreBelow != below { moreBelow = below }
+        let top = min(1, max(0, (current.viewport.minY - current.message.minY) / current.message.height))
+        let bottom = min(1, max(top, (current.viewport.maxY - current.message.minY) / current.message.height))
+        if rowID != nil, place.id != rowID || place.top != top || place.bottom != bottom {
+            (place.top, place.bottom) = (top, bottom)
+            place.id = rowID
+        }
     }
 
     func scroll(to y: CGFloat) {
@@ -122,6 +135,11 @@ import SudoraCore
         proposed.origin.y += (document.isFlipped ? 1 : -1) * (y - g.top)
         clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    func scroll(toFraction fraction: CGFloat) {
+        guard let g = geometry() else { return }
+        scroll(to: g.message.minY + fraction * g.message.height - g.viewport.height / 2)
     }
 
     func scroll(_ action: MailAction) {

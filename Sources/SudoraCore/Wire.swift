@@ -85,7 +85,7 @@ actor Wire {
         guard server.security != .none || server.isLocal else { throw MailError.insecure }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
-        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForRequest = 3600
         trust = Trust(host: server.host)
         self.patience = patience
         session = URLSession(configuration: configuration, delegate: trust, delegateQueue: nil)
@@ -106,9 +106,9 @@ actor Wire {
         settled = false
     }
 
-    private func plainly<T: Sendable>(_ work: () async throws -> T) async throws -> T {
+    private func plainly<T: Sendable>(within limit: Duration? = nil, _ work: () async throws -> T) async throws -> T {
         let late = Late()
-        let deadline = Task { [task, session, wait = settled ? .seconds(60) : patience] in
+        let deadline = Task { [task, session, wait = limit ?? (settled ? .seconds(60) : patience)] in
             try await Task.sleep(for: wait)
             late.mark()
             task.cancel()
@@ -132,16 +132,16 @@ actor Wire {
         }
     }
 
-    private func fill() async throws {
+    private func fill(within limit: Duration?) async throws {
         guard !ended else { throw MailError.closed }
-        let (data, atEOF) = try await plainly { try await task.readData(ofMinLength: 1, maxLength: 1 << 18, timeout: 60) }
+        let (data, atEOF) = try await plainly(within: limit) { try await task.readData(ofMinLength: 1, maxLength: 1 << 18, timeout: 3600) }
         if let data { buffer.append(data) }
         settled = true
         ended = atEOF
         if data?.isEmpty != false && atEOF { throw MailError.closed }
     }
 
-    func line() async throws -> Data {
+    func line(within limit: Duration? = nil) async throws -> Data {
         var searched = 0
         while true {
             let start = buffer.startIndex
@@ -153,13 +153,13 @@ actor Wire {
             }
             searched = buffer.count
             guard searched < 1 << 24 else { throw MailError.unexpected("The reply is too long.") }
-            try await fill()
+            try await fill(within: limit)
         }
     }
 
     func bytes(_ count: Int) async throws -> Data {
         guard 0..<(1 << 28) ~= count else { throw MailError.unexpected("The reply is too long.") }
-        while buffer.count < count { try await fill() }
+        while buffer.count < count { try await fill(within: nil) }
         let split = buffer.startIndex + count
         let result = Data(buffer[..<split])
         buffer = Data(buffer[split...])

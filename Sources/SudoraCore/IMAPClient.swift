@@ -29,6 +29,7 @@ actor IMAPClient {
     let wire: Wire
     private(set) var capabilities: Set<String> = []
     private var tag = 0
+    private var idling = false
     private(set) var selected: (path: String, writable: Bool)?
     private(set) var alive = true
 
@@ -66,10 +67,10 @@ actor IMAPClient {
         return "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    private func response() async throws -> [IMAPValue] {
+    private func response(within limit: Duration? = nil) async throws -> [IMAPValue] {
         var chunks: [(line: Data, literal: Data?)] = []
         while true {
-            let line = try await wire.line()
+            let line = try await wire.line(within: limit)
             if line.last == 125, let open = line.lastIndex(of: 123),
                let count = Int(String(decoding: line[(open + 1)..<(line.endIndex - 1)], as: UTF8.self)) {
                 chunks.append((Data(line[..<open]), try await wire.bytes(count)))
@@ -114,6 +115,44 @@ actor IMAPClient {
             alive = false
             throw error
         }
+    }
+
+    func idle(for limit: Duration) async throws -> Bool {
+        tag += 1
+        let label = "S\(tag)"
+        var changed = false, ready = false
+        do {
+            try await wire.send("\(label) IDLE")
+            idling = true
+            let alarm = Task {
+                try await Task.sleep(for: limit)
+                try await stopIdling()
+            }
+            defer { alarm.cancel() }
+            while true {
+                let line = try await response(within: idling ? limit + .seconds(60) : nil)
+                let words = line.prefix(3).map { $0.text?.uppercased() ?? "" }
+                if words.first == label {
+                    idling = false
+                    guard words.dropFirst().first == "OK" else {
+                        throw MailError.refused(line.dropFirst(2).compactMap(\.text).joined(separator: " "))
+                    }
+                    return changed
+                }
+                if words.first == "*", let event = words.last, ["EXISTS", "EXPUNGE", "FETCH"].contains(event) { changed = true }
+                if words.first == "+" { ready = true }
+                if changed, ready { try await stopIdling() }
+            }
+        } catch {
+            alive = false
+            throw error
+        }
+    }
+
+    private func stopIdling() async throws {
+        guard idling else { return }
+        idling = false
+        try await wire.send("DONE")
     }
 
     func close() async { await wire.close() }

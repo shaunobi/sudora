@@ -32,6 +32,7 @@ public struct Inbox: Sendable {
     private var landed = true
     public private(set) var threads: [MailThread] = []
     public private(set) var navigation: Navigation
+    public private(set) var unreadOnly = false
 
     public var thread: MailThread { threads[focus.thread] }
     public var message: MailMessage { thread.messages[focus.message] }
@@ -39,11 +40,11 @@ public struct Inbox: Sendable {
     public var canUndo: Bool { !history.isEmpty }
     public private(set) var newCount = 0
     public private(set) var unreadCount = 0
-    public private(set) var taggedCount = 0
     public private(set) var queuedCount = 0
 
-    public init?(threads: [MailThread], navigation: Navigation = .triage, atOldestUnread: Bool = true) {
+    public init?(threads: [MailThread], navigation: Navigation = .triage, atOldestUnread: Bool = true, unreadOnly: Bool = false) {
         self.navigation = navigation
+        self.unreadOnly = unreadOnly
         guard load(threads) else { return nil }
         if atOldestUnread { start(navigation) }
     }
@@ -61,10 +62,10 @@ public struct Inbox: Sendable {
         arrivalIndex = Dictionary(arrivalOrder.enumerated().map { i, p in
             (rows[p.thread].messages[p.message].id, i)
         }, uniquingKeysWith: { first, _ in first })
-        (newCount, unreadCount, taggedCount, queuedCount) = (0, 0, 0, 0)
+        (newCount, unreadCount, queuedCount) = (0, 0, 0)
         for message in rows.lazy.flatMap(\.messages) {
             count(message, 1)
-            if Self.waiting(message) { route.insert(message.id) }
+            if !message.sent, message.unread || message.unreadOnServer { route.insert(message.id) }
         }
         return true
     }
@@ -74,11 +75,12 @@ public struct Inbox: Sendable {
     private mutating func count(_ message: MailMessage, _ amount: Int) {
         if message.isNew { newCount += amount }
         if message.unread { unreadCount += amount }
-        if message.tagged { taggedCount += amount }
         if message.queued { queuedCount += amount }
     }
 
-    public mutating func refresh(_ rows: [MailThread]) -> Bool {
+    public mutating func refresh(_ rows: [MailThread], unreadOnly: Bool = false, startingOver: Bool = false) -> Bool {
+        self.unreadOnly = unreadOnly
+        if startingOver { route = [] }
         let current = message.id
         let place = focus.thread
         let returning = contextAnchorID
@@ -92,6 +94,9 @@ public struct Inbox: Sendable {
                 anchor = arrivalOrder[index]
             }
             if untouched, !Self.waiting(message) { start(navigation) }
+        } else if startingOver {
+            focus = Position(thread: 0, message: 0)
+            start(navigation)
         } else {
             focus = entry(in: min(max(place - 1, 0), threads.count - 1))
             landed = true
@@ -136,16 +141,6 @@ public struct Inbox: Sendable {
         threads[p.thread].messages[p.message]
     }
 
-    public mutating func open() {
-        guard message.unread || message.isNew else { return }
-        let before = message.flags
-        var after = before
-        after.unread = false
-        after.isNew = false
-        setFlags(after, at: focus)
-        log(.open, before: before, after: after)
-    }
-
     private mutating func log(_ action: Decision.Action, id: UUID = UUID(), at time: Date = .now,
                               before: MailMessage.Flags, after: MailMessage.Flags, undoOf: UUID? = nil) {
         output.decisions.append(Decision(
@@ -161,7 +156,6 @@ public struct Inbox: Sendable {
         if !inContext || next == anchor { anchor = nil }
         focus = next
         landed = false
-        open()
         return true
     }
 
@@ -221,6 +215,7 @@ public struct Inbox: Sendable {
                 if route.contains(item(at: position).id), threads[position.thread].move == nil { return position }
                 i += stride
             }
+            if unreadOnly { return nil }
         }
         let j = focus.message + direction.rawValue
         if thread.messages.indices.contains(j) {
@@ -247,7 +242,6 @@ public struct Inbox: Sendable {
     @discardableResult
     public mutating func step(_ direction: Direction) -> Bool {
         guard let next = neighbor(direction) else { return false }
-        if landed { open() }
         return move(to: next, inContext: anchor != nil)
     }
 
@@ -258,7 +252,6 @@ public struct Inbox: Sendable {
     @discardableResult
     public mutating func page(_ direction: Direction) -> Bool {
         guard canPage(direction) else { return false }
-        if landed { open() }
         return move(to: Position(thread: focus.thread, message: focus.message + direction.rawValue), inContext: anchor != nil)
     }
 
@@ -269,7 +262,6 @@ public struct Inbox: Sendable {
         let before = message.flags
         switch action {
         case .open:
-            open()
             return nil
         case .undo:
             guard let edit = history.popLast(), let index = arrivalIndex[edit.focus] else { return nil }
@@ -317,7 +309,7 @@ public struct Inbox: Sendable {
 
     private mutating func leaveThread() {
         anchor = nil
-        if let next = neighbor(.forward), next.thread != focus.thread { move(to: next) }
+        if let next = neighbor(.forward) ?? neighbor(.backward), next.thread != focus.thread { move(to: next) }
         else if let next = neighborThread(.forward) ?? neighborThread(.backward) { move(to: next) }
     }
 }

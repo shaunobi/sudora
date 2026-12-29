@@ -99,8 +99,11 @@ final class SecureServer: @unchecked Sendable {
 final class Reports: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String] = []
+    private var names: [String] = []
     var failures: [String] { lock.withLock { values } }
+    var arrivals: [String] { lock.withLock { names } }
     func add(_ event: MailAccount.Event) {
+        if case .arrived(let mail) = event { lock.withLock { names += mail.values } }
         if case .failed(let text) = event { lock.withLock { values.append(text) } }
     }
 }
@@ -175,7 +178,7 @@ final class ServerTests: XCTestCase {
         await account.refresh()
         let first = try await inbox(database)
         var view = try XCTUnwrap(Inbox(threads: first))
-        view.open()
+        view.decide(.toggleRead)
         view.decide(.tag)
         try await database.save(view.take())
         let queued = try await database.changes()
@@ -199,6 +202,29 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(after[0].messages.count, 2)
         XCTAssertTrue(after[0].messages[1].tagged)
         XCTAssertEqual(reports.failures, [])
+    }
+
+    func testServerPushesNewMailWithoutChangingTheMailbox() async throws {
+        let server = try PracticeServer()
+        try await server.mail("one@x", "One")
+        let (account, database, reports) = try account(server)
+        let watching = Task { await account.watch(renewing: .milliseconds(300)) }
+        func wait(_ done: () async throws -> Bool) async throws {
+            for _ in 0..<100 where try await !done() { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        try await wait { try await server.state().log.filter { $0 == "IDLE" }.count > 1 }
+        XCTAssertEqual(reports.arrivals, [], "Mail already there at launch isn’t announced.")
+        try await server.mail("two@x", "Two", minutes: 1)
+        try await wait { reports.arrivals.count == 1 }
+        XCTAssertEqual(reports.arrivals.count, 1)
+        let threads = try await inbox(database)
+        XCTAssertEqual(threads.map(\.subject), ["Two", "One"])
+        XCTAssertEqual(reports.failures, [])
+        let state = try await server.state()
+        XCTAssertTrue(state.folders["INBOX"]!.allSatisfy(\.flags.isEmpty))
+        watching.cancel()
+        await account.close()
+        await watching.value
     }
 
     func testWrongPasswordIsExplainedWithoutRepeatingIt() async throws {
@@ -322,7 +348,7 @@ final class ServerTests: XCTestCase {
             await account.refresh()
             let rows = try await inbox(database)
         var view = try XCTUnwrap(Inbox(threads: rows))
-            view.open()
+            view.decide(.toggleRead)
             view.step(.forward)
             view.decide(.archive)
             view.decide(.delete)

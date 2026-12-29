@@ -30,36 +30,35 @@ private struct Initials: View {
 }
 
 struct UnreadDot: View {
+    let unread: Bool
     var selected = false
 
     var body: some View {
-        Circle().fill(selected ? Color.ink : Color.deepTurquoise).frame(width: 8, height: 8)
-            .accessibilityLabel("Unread")
+        let ink = selected ? Color.ink : Color.deepTurquoise
+        Circle().strokeBorder(ink, lineWidth: 1.5).background(Circle().fill(unread ? ink : .clear))
+            .frame(width: 9, height: 9)
+            .accessibilityElement()
+            .accessibilityLabel(unread ? "Unread" : "Read")
     }
 }
 
 struct QueuedMark: View {
-    let move: Move?
-    let unread: Bool
+    let move: Move
 
     var body: some View {
-        let (symbol, text, fill, ink): (String, String, Color, Color) = switch move {
-        case .archive: ("archivebox.fill", "Archive", .violet, .white)
-        case .delete: ("trash.fill", "Delete", .rose, .white)
-        case nil: (unread ? "envelope.badge.fill" : "envelope.open.fill", "", .amber, .ink)
-        }
+        let text = move == .archive ? "Archive" : "Delete"
         HStack(spacing: 4) {
-            Image(systemName: symbol)
-            if !text.isEmpty { Text(text) }
+            Image(systemName: move == .archive ? "archivebox.fill" : "trash.fill")
+            Text(text)
         }
         .font(.caption2.weight(.semibold))
-        .foregroundStyle(ink)
+        .foregroundStyle(.white)
         .padding(.horizontal, 6).frame(height: 17)
-        .background(fill, in: Capsule())
+        .background(move == .archive ? Color.violet : .rose, in: Capsule())
         .fixedSize()
         .help("Waiting to be saved to the mail server. Press $ to review.")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Not saved yet: " + (text.isEmpty ? unread ? "unread" : "read" : text.lowercased()))
+        .accessibilityLabel("Not saved yet: " + text.lowercased())
     }
 }
 
@@ -75,22 +74,15 @@ private struct Indicators: View {
         if messages.contains(where: \.tagged) {
             Image(systemName: "tag.fill").font(.caption).foregroundStyle(ink).accessibilityLabel("Tagged")
         }
-        let fresh = messages.filter(\.isNew).count
-        if fresh > 0 {
-            Text(fresh > 1 ? "\(fresh) new" : "New").font(.caption.weight(.semibold))
-                .foregroundStyle(ink).padding(.horizontal, 6).padding(.vertical, 2)
-                .background(selected ? Color.white.opacity(0.5) : Color.paleTurquoise.opacity(0.6), in: Capsule())
-        }
-        if let waiting = messages.first(where: { $0.move != nil }) ?? messages.first(where: \.queued) {
-            QueuedMark(move: waiting.move, unread: waiting.unread)
-        }
-        if messages.contains(where: \.unread) { UnreadDot(selected: selected) }
+        if let move = messages.lazy.compactMap(\.move).first { QueuedMark(move: move) }
+        UnreadDot(unread: messages.contains(where: \.unread), selected: selected)
     }
 }
 
 struct ThreadRow: View {
     let thread: MailThread
     let selected: Bool
+    var arrived = false
     @State private var hovered = false
 
     var body: some View {
@@ -133,7 +125,8 @@ struct ThreadRow: View {
                     .shadow(color: .turquoise.opacity(0.25), radius: 5, y: 2)
             } else {
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.primary.opacity(hovered ? 0.045 : 0))
+                    .fill(arrived ? Color.turquoise.opacity(0.35) : Color.primary.opacity(hovered ? 0.045 : 0))
+                    .animation(.easeInOut(duration: 0.6), value: arrived)
             }
         }
         .overlay(alignment: .bottom) {
@@ -217,7 +210,7 @@ struct MessageRow: View {
             MailBody(id: message.id, content: content, images: mail.imagesAllowed.contains(message.id),
                      inline: mail.inline[message.id] ?? [:]) {
                 mail.reader.release(message.id)
-            } mailto: { mail.write(to: $0) }
+            } pictured: { mail.pictures.set(message.id, $0) } mailto: { mail.write(to: $0) }
             if !content.attachments.isEmpty { attachments(content.attachments) }
         } else {
             ProgressView().controlSize(.small)

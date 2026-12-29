@@ -8,12 +8,13 @@ struct MailBody: View {
     let images: Bool
     let inline: [String: String]
     let ready: () -> Void
+    let pictured: (CGImage) -> Void
     let mailto: (URL) -> Void
     @State private var height: CGFloat = 60
 
     var body: some View {
         if let html = content.html {
-            DesignedMail(page: HTMLText.page(html, images: images, inline: inline), images: images, mailto: mailto) {
+            DesignedMail(page: HTMLText.page(html, images: images, inline: inline), images: images, mailto: mailto, pictured: pictured) {
                 height = $0
                 ready()
             }
@@ -54,6 +55,7 @@ private struct DesignedMail: NSViewRepresentable {
     let page: String
     let images: Bool
     let mailto: (URL) -> Void
+    let pictured: (CGImage) -> Void
     let measured: (CGFloat) -> Void
 
     final class Page: WKWebView {
@@ -69,6 +71,7 @@ private struct DesignedMail: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
         var parent: DesignedMail
         var loaded: String?
+        private var drawing: Task<Void, Never>?
         init(_ parent: DesignedMail) { self.parent = parent }
 
         func load(_ view: WKWebView) {
@@ -109,6 +112,21 @@ private struct DesignedMail: NSViewRepresentable {
                 guard let value = try? await view.evaluateJavaScript(script) as? Double, value > 0 else { return }
                 let height = min(max(CGFloat(value), 20), 60_000)
                 parent.measured(height)
+                draw(view, height)
+            }
+        }
+
+        private func draw(_ view: WKWebView, _ height: CGFloat) {
+            drawing?.cancel()
+            drawing = Task {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, view.window != nil, view.bounds.width > 0 else { return }
+                let picture = WKSnapshotConfiguration()
+                picture.rect = CGRect(x: 0, y: 0, width: view.bounds.width, height: height)
+                picture.snapshotWidth = NSNumber(value: Double(Minimap.content))
+                guard let image = try? await view.takeSnapshot(configuration: picture), !Task.isCancelled,
+                      let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                parent.pictured(pixels)
             }
         }
     }

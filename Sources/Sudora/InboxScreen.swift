@@ -9,7 +9,7 @@ struct MailActionItems: View {
         ForEach(MailAction.Group.allCases, id: \.self) { group in
             Menu(group.rawValue) {
                 ForEach(MailAction.allCases.filter { $0.group == group }, id: \.self) { action in
-                    Button(mail.title(of: action)) { mail.perform(action) }
+                    Button(action.hint) { mail.perform(action) }
                         .disabled(!mail.canPerform(action))
                 }
             }
@@ -86,18 +86,16 @@ struct InboxScreen: View {
                     .help(status)
             }
             if mail.phase == .sample { Button("Sign in…") { mail.leaveSample() } }
-            if let inbox = mail.inbox {
-                Picker("Navigation", selection: Binding(
-                    get: { inbox.navigation },
-                    set: { mail.perform($0 == .readThrough ? .startReadThrough : .startTriage) }
-                )) {
-                    Text("Triage").tag(Inbox.Navigation.triage)
-                    Text("Read through").tag(Inbox.Navigation.readThrough)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .help("Triage goes through new mail from oldest to newest. Read through visits every message.")
+            Picker("Navigation", selection: Binding(
+                get: { mail.navigation },
+                set: { mail.perform($0 == .readThrough ? .startReadThrough : .startTriage) }
+            )) {
+                Text("Triage").tag(Inbox.Navigation.triage)
+                Text("Read through").tag(Inbox.Navigation.readThrough)
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .help("Triage keeps a list of unread mail until you save with $. Read through visits every message.")
             if mail.queued > 0 {
                 Button { mail.perform(.save) } label: {
                     Text("Save \(mail.queued.formatted())  $").fontWeight(.semibold).foregroundStyle(Color.ink)
@@ -120,68 +118,48 @@ struct InboxScreen: View {
 
     func threads(_ inbox: Inbox?) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 6) {
-                    if mail.searching {
-                        TextField("Search all mail", text: $mail.query)
-                            .textFieldStyle(.plain).font(.title2.bold())
-                            .focused($searchFocused)
-                            .onAppear { searchFocused = true }
-                            .onSubmit { searchFocused = false }
-                            .onExitCommand { mail.endSearch() }
-                    } else {
-                        Button { mail.perform(.folders) } label: {
-                            HStack(spacing: 6) {
-                                Text(mail.title).font(.title2.bold()).lineLimit(1)
-                                if mail.phase == .ready { Image(systemName: "chevron.down").font(.caption.bold()) }
-                            }
-                        }
+            HStack(spacing: 10) {
+                if mail.searching {
+                    TextField("Search all mail", text: $mail.query)
+                        .textFieldStyle(.plain).font(.title2.bold())
+                        .focused($searchFocused)
+                        .onAppear { searchFocused = true }
+                        .onSubmit { searchFocused = false }
+                        .onExitCommand { mail.endSearch() }
+                } else {
+                    Button { mail.perform(.folders) } label: { Text(mail.title).font(.title2.bold()).lineLimit(1) }
                         .buttonStyle(.plain)
                         .help(MailAction.folders.hint)
-                    }
+                }
+                if let inbox {
                     HStack(spacing: 5) {
-                        if let inbox {
-                            UnreadDot()
-                            if mail.unreadOnly == nil || mail.searching { Text("\(inbox.unreadCount.formatted()) unread") }
-                            if inbox.taggedCount > 0, mail.unreadOnly == nil { Text("·"); Text("\(inbox.taggedCount.formatted()) tagged") }
-                        } else {
-                            Text(mail.searching && mail.query.isEmpty ? "Type to search. Return moves to the results."
-                                 : mail.unreadOnly != nil && !mail.searching ? "Nothing unread" : "No messages")
-                        }
-                        if mail.unreadOnly != nil, !mail.searching {
-                            Button { mail.perform(.unreadOnly) } label: {
-                                HStack(spacing: 4) {
-                                    Text((mail.inbox.map { $0.unreadCount.formatted() + " unread" } ?? "Unread") + " only").fontWeight(.medium).lineLimit(1)
-                                    Image(systemName: "xmark").font(.caption2.bold())
-                                }
-                                .foregroundStyle(Color.deepTurquoise)
-                                .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(Color.paleTurquoise, in: .capsule)
-                            }
-                            .buttonStyle(.plain)
-                            .help(mail.title(of: .unreadOnly))
-                            .accessibilityLabel(mail.title(of: .unreadOnly))
-                        }
+                        UnreadDot(unread: inbox.unreadCount > 0)
+                        Text(inbox.unreadCount.formatted()).font(.title3.weight(.medium).monospacedDigit())
                     }
-                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(inbox.unreadCount) unread")
                 }
-                Spacer()
-                if let inbox, inbox.unreadCount > 0, !mail.searching {
-                    Button { mail.perform(.startTriage) } label: {
-                        HStack(spacing: 5) {
-                            Text("Oldest").fontWeight(.semibold)
-                            Image(systemName: "arrow.up.right")
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .help("Go to the oldest unread message")
-                    .accessibilityLabel("Go to the oldest of \(inbox.unreadCount) unread messages")
-                }
+                Spacer(minLength: 0)
                 if mail.searching { Button("Done") { mail.endSearch() } }
+                else if let sender = mail.arrived.values.first {
+                    Text(mail.arrived.count == 1 ? "New from \(sender)" : "\(mail.arrived.count) new messages")
+                        .font(.callout.weight(.medium)).lineLimit(1)
+                        .foregroundStyle(Color.ink)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.turquoise, in: .capsule)
+                        .transition(.opacity)
+                }
             }
-            .padding(.horizontal, 17).frame(height: 86)
+            .animation(.easeOut(duration: 0.3), value: mail.arrived)
+            .padding(.horizontal, 17).frame(height: 74)
             Divider()
-            if let inbox { rows(inbox) } else { Spacer() }
+            if let inbox { rows(inbox) } else {
+                Text(mail.searching ? mail.query.isEmpty ? "Type to search. Return moves to the results." : "No messages"
+                     : mail.unreadOnly ? "Nothing unread. Press ⌥R to read through all your mail." : "No messages")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(24)
+                    .frame(maxHeight: .infinity)
+            }
         }
     }
 
@@ -191,7 +169,8 @@ struct InboxScreen: View {
                 LazyVStack(spacing: 0) {
                     ForEach(inbox.threads) { thread in
                         Button { mail.selectThread(thread.id) } label: {
-                            ThreadRow(thread: thread, selected: thread.id == inbox.thread.id)
+                            ThreadRow(thread: thread, selected: thread.id == inbox.thread.id,
+                                      arrived: thread.messages.contains { mail.arrived[$0.id] != nil })
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(thread.id == inbox.thread.id ? .isSelected : [])
@@ -219,16 +198,18 @@ struct InboxScreen: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.never)
     }
 
     func shortcuts(_ inbox: Inbox?) -> some View {
         HStack(spacing: 16) {
             hint("K J", inbox?.contextAnchorID != nil ? "In thread" : "Messages")
+            hint("M", "Read")
             hint("U", "Unread")
             hint("E", "Archive")
             hint("D", "Delete")
             hint("R", "Reply")
-            hint("$", "Save changes")
+            hint("$", "Save")
             hint("/", "Search")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {

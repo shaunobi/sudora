@@ -9,9 +9,8 @@ final class InboxTests: XCTestCase {
 
     private func assertCounts(_ inbox: Inbox, file: StaticString = #filePath, line: UInt = #line) {
         let all = inbox.threads.flatMap(\.messages)
-        XCTAssertEqual([inbox.newCount, inbox.unreadCount, inbox.taggedCount, inbox.queuedCount],
-                       [all.filter(\.isNew).count, all.filter(\.unread).count, all.filter(\.tagged).count,
-                        all.filter(\.queued).count], file: file, line: line)
+        XCTAssertEqual([inbox.newCount, inbox.unreadCount, inbox.queuedCount],
+                       [all.filter(\.isNew).count, all.filter(\.unread).count, all.filter(\.queued).count], file: file, line: line)
     }
 
     func testOpensOldestUnreadMessageWithNewestThreadOnTop() throws {
@@ -22,39 +21,52 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual([inbox.newCount, inbox.unreadCount, inbox.queuedCount], [6, 10, 0])
     }
 
-    func testEnteringMarksReadAndUnreadSticksWhenLeaving() throws {
+    func testMovingNeverMarksReadAndMarkingReadKeepsThePlace() throws {
+        for navigation in [Inbox.Navigation.triage, .readThrough] {
+            var inbox = try sample(navigation)
+            while inbox.step(.forward) {}
+            while inbox.step(.backward) {}
+            inbox.moveThread(1)
+            inbox.moveMessage(1)
+            inbox.page(.backward)
+            inbox.selectThread("timeline")
+            XCTAssertEqual([inbox.unreadCount, inbox.newCount, inbox.queuedCount], [10, 6, 0])
+            let output = inbox.take()
+            XCTAssertTrue(output.edited.isEmpty && output.decisions.isEmpty)
+        }
         var inbox = try sample()
-        XCTAssertTrue(inbox.step(.forward))
-        XCTAssertEqual(inbox.message.id, "contract-1")
-        XCTAssertFalse(inbox.message.unread, "A message is read as soon as it is entered.")
-        XCTAssertFalse(inbox.message.isNew)
-        XCTAssertTrue(inbox.message.queued)
-        XCTAssertTrue(inbox.thread.queued)
-        XCTAssertNotNil(inbox.decide(.toggleRead))
-        XCTAssertTrue(inbox.message.unread)
-        XCTAssertFalse(inbox.message.queued, "Unread again matches the server, so nothing is queued.")
         inbox.step(.forward)
-        let left = try XCTUnwrap(inbox.threads.flatMap(\.messages).first { $0.id == "contract-1" })
-        XCTAssertTrue(left.unread)
+        XCTAssertNotNil(inbox.decide(.toggleRead))
+        XCTAssertEqual(inbox.message.id, "contract-1")
+        XCTAssertFalse(inbox.message.unread || inbox.message.isNew)
+        XCTAssertTrue(inbox.thread.queued)
+        inbox.decide(.toggleRead)
+        XCTAssertFalse(inbox.message.queued, "Unread again matches the server, so nothing is queued.")
         assertCounts(inbox)
     }
 
-    func testUnreadFilterKeepsThreadsReadWhileFiltering() throws {
+    func testTriageListOnlyGrowsUntilItStartsOver() throws {
         let all = try SampleMail().threads
-        var filter = UnreadFilter()
-        let unread = filter.threads(all)
-        XCTAssertEqual(unread.map(\.id), all.filter { $0.messages.contains(where: \.unread) }.map(\.id))
-        XCTAssertLessThan(unread.count, all.count)
-        let read = all.map { thread in
-            MailThread(id: thread.id, subject: thread.subject, messages: thread.messages.map { message in
-                var message = message
-                message.flags.unread = false
-                return message
-            })
-        }
-        XCTAssertEqual(filter.threads(read).map(\.id), unread.map(\.id))
-        var fresh = UnreadFilter()
-        XCTAssertTrue(fresh.threads(read).isEmpty)
+        var list = UnreadFilter()
+        var inbox = try XCTUnwrap(Inbox(threads: list.threads(all), unreadOnly: true))
+        let ids = inbox.threads.map(\.id)
+        XCTAssertEqual(ids, all.filter { $0.messages.contains(where: \.unread) }.map(\.id))
+        let first = inbox.message.id
+        inbox.decide(.toggleRead)
+        inbox.step(.forward)
+        inbox.decide(.archive)
+        XCTAssertTrue(inbox.refresh(list.threads(inbox.threads), unreadOnly: true))
+        XCTAssertEqual(inbox.threads.map(\.id), ids)
+        while inbox.step(.backward) {}
+        XCTAssertEqual(inbox.message.id, first, "J stays within the unread list, including mail read since.")
+
+        var later = UnreadFilter()
+        let read = marked(all, unread: ["visit-1"])
+        XCTAssertEqual(list.threads(read).map(\.id), ids)
+        XCTAssertTrue(inbox.refresh(later.threads(read), unreadOnly: true, startingOver: true))
+        XCTAssertEqual(inbox.threads.count, 1)
+        XCTAssertEqual(inbox.message.id, "visit-1")
+        XCTAssertFalse(inbox.canStep(.forward) || inbox.canStep(.backward))
     }
 
     func testOpeningAndQuittingChangesNothing() async throws {
@@ -94,31 +106,14 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(inbox.message.id, "visit-1", "Mail read elsewhere moves the starting place on.")
         XCTAssertTrue(inbox.step(.forward))
         XCTAssertEqual(inbox.message.id, "timeline-1")
-        XCTAssertTrue(inbox.take().edited.allSatisfy { !$0.unread })
         let read = try XCTUnwrap(Inbox(threads: marked(all, unread: [])))
         XCTAssertEqual(read.message.id, read.threads[0].messages[0].id)
         let results = try XCTUnwrap(Inbox(threads: marked(all, unread: ["drawings-1"]), atOldestUnread: false))
         XCTAssertEqual(results.message.id, results.threads[0].messages[0].id)
     }
 
-    func testMailShownAtLaunchStaysUnreadUntilSteppingAway() throws {
-        var inbox = try sample()
-        XCTAssertTrue(inbox.message.unread)
-        inbox.selectThread("timeline")
-        XCTAssertEqual(inbox.unreadCount, 9, "Clicking elsewhere leaves unseen mail alone.")
-        inbox = try sample()
-        inbox.step(.forward)
-        XCTAssertEqual(inbox.unreadCount, 8)
-        inbox = try sample()
-        inbox.decide(.toggleRead)
-        inbox.decide(.toggleRead)
-        inbox.step(.forward)
-        XCTAssertEqual(inbox.unreadCount, 9, "U decides, even for the first message.")
-    }
-
     func testTriageWalksTheSameUnreadMailInBothDirectionsThenContinues() throws {
         var inbox = try sample()
-        inbox.open()
         let order = ["training-1", "contract-1", "checkin-1", "brief-1", "visit-2", "drawings-1", "research-1", "visit-1", "forecast-1", "timeline-1"]
         for id in order.dropFirst() {
             XCTAssertTrue(inbox.nextIsUnread)
@@ -131,7 +126,6 @@ final class InboxTests: XCTestCase {
             XCTAssertEqual(inbox.message.id, id)
         }
         XCTAssertTrue(inbox.step(.backward), "Older mail stays reachable after the last unread message.")
-        XCTAssertEqual(inbox.newCount, 0)
         assertCounts(inbox)
     }
 
@@ -153,7 +147,6 @@ final class InboxTests: XCTestCase {
 
     func testArchiveAndDeleteQueueTheThreadAdvanceAndUndo() throws {
         var inbox = try sample()
-        inbox.open()
         let thread = inbox.thread.id
         _ = inbox.take()
         let decision = try XCTUnwrap(inbox.decide(.delete))
@@ -211,14 +204,13 @@ final class InboxTests: XCTestCase {
         assertCounts(inbox)
     }
 
-    func testDecisionsExcludeOpeningAndRetractedChanges() throws {
+    func testDecisionsExcludeRetractedChanges() throws {
         var inbox = try sample()
-        inbox.open()
         inbox.decide(.tag)
         inbox.decide(.undo)
         inbox.decide(.toggleRead)
         let decisions = inbox.take().decisions
-        XCTAssertEqual(decisions.map(\.action), [.open, .tag, .undo, .toggleRead])
+        XCTAssertEqual(decisions.map(\.action), [.tag, .undo, .toggleRead])
         XCTAssertEqual(Decision.actuals(in: decisions).map(\.action), [.toggleRead])
         XCTAssertTrue(inbox.take().decisions.isEmpty)
     }
@@ -243,11 +235,11 @@ final class InboxTests: XCTestCase {
         func page(_ direction: Inbox.Direction, _ top: CGFloat) -> CGFloat? {
             SmartPager.destination(direction: direction, viewport: CGRect(x: 0, y: top, width: 800, height: 600), message: letter)
         }
-        XCTAssertNil(page(.backward, 100))
-        XCTAssertEqual(page(.forward, 100), 500)
-        XCTAssertEqual(page(.forward, 500), 850)
-        XCTAssertNil(page(.forward, 849.7), "Pixel rounding must not strand the reader.")
-        XCTAssertEqual(page(.backward, 850), 450)
-        XCTAssertEqual(page(.backward, 450), 100)
+        XCTAssertNil(page(.forward, 100))
+        XCTAssertEqual(page(.backward, 100), 500)
+        XCTAssertEqual(page(.backward, 500), 850)
+        XCTAssertNil(page(.backward, 849.7), "Pixel rounding must not strand the reader.")
+        XCTAssertEqual(page(.forward, 850), 450)
+        XCTAssertEqual(page(.forward, 450), 100)
     }
 }

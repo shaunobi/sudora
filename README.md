@@ -24,21 +24,23 @@ The script signs the app with your Apple Development or Developer ID certificate
 
 ## Reading and changing mail
 
-Newest mail is always on top. Sudora opens on the oldest unread message, or on the newest message when everything is read. **Triage** works up from there through unread mail. **Read through** visits every message, including your replies.
+Newest mail is always on top. **Triage** lists the inbox threads that are unread when Sudora opens and starts on the oldest unread message. New mail joins the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** lists everything and visits every message, including your replies. In other folders, press ⌥T to list only unread threads.
 
-A message is marked read when you move to it with K or J. Press U while you’re on it to mark it unread, and it stays unread when you move on. The message shown when the app opens is marked read once you step away from it.
+Moving through mail never marks it read. Press M to mark a message read. A filled dot means unread, and an outlined dot means read.
 
-To see only unread threads, choose “Filter to unread” from **⌘K**. Threads you read stay in the list until you stop filtering.
+The map on the right shows the whole thread, with the part on screen highlighted. Click or drag it to move.
 
-Changes to mail wait on your Mac, and each affected thread carries a mark. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash. Sudora never empties Trash.
+The mail server tells Sudora about new inbox mail right away if it supports IMAP IDLE. Sudora also checks every minute.
+
+Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash. Sudora never empties Trash.
 
 | Keys | Action |
 | --- | --- |
 | K / J | Next message up / previous message down. Shift jumps a thread. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
-| Page Down / Up | Page through the messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |
+| Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
-| U · E · D · Space | Mark unread or read, archive thread, delete thread, tag. E or D again takes it back. |
+| M · U · E · D · Space | Mark read, mark unread or read, archive thread, delete thread, tag. E or D again takes it back. |
 | ⌘Z | Undo. |
 | $ | Review and save changes to the mail server. |
 | C · R · A · F | New message, reply, reply all, forward. |

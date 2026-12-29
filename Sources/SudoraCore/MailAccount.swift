@@ -48,6 +48,7 @@ public struct AccountSettings: Codable, Equatable, Sendable {
 public actor MailAccount {
     public enum Event: Sendable {
         case changed
+        case arrived([MailMessage.ID: String])
         case progress(folder: String, done: Int, total: Int)
         case idle
         case failed(String)
@@ -65,7 +66,9 @@ public actor MailAccount {
     private let report: @Sendable (Event) -> Void
     private var client: IMAPClient?
     private var tail: Task<Void, Never>?
+    private var watcher: IMAPClient?
     private var refreshing = false
+    private var refreshAgain = false
 
     public init(settings: AccountSettings, password: String, testAddresses: [String] = [], database: MailDatabase,
                 report: @escaping @Sendable (Event) -> Void) {
@@ -108,22 +111,49 @@ public actor MailAccount {
 
     public func close() async {
         await client?.close()
+        await watcher?.close()
         client = nil
+        watcher = nil
+    }
+
+    public func watch(renewing limit: Duration = .seconds(300)) async {
+        var pause = 5
+        while !Task.isCancelled {
+            do {
+                let client = try await IMAPClient(server: settings.incoming, user: settings.user, password: password)
+                watcher = client
+                guard await client.capabilities.contains("IDLE") else { return await client.close() }
+                try await client.select("INBOX")
+                await refresh()
+                while !Task.isCancelled {
+                    if try await client.idle(for: limit) { await refresh() }
+                    pause = 5
+                }
+                await client.close()
+            } catch {
+                await watcher?.close()
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(pause * 2, 300)
+            }
+        }
     }
 
     public func refresh() async {
-        guard !refreshing else { return }
+        guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         defer { refreshing = false }
-        do {
-            let found = try await exclusive { try await $0.folders() }
-            try await db.setFolders(Self.roles(found))
-            let folders = try await db.folders()
-            for folder in folders { try await sync(folder) }
-            report(.idle)
-        } catch {
-            report(.failed(error.localizedDescription))
-        }
+        repeat {
+            refreshAgain = false
+            do {
+                let found = try await exclusive { try await $0.folders() }
+                try await db.setFolders(Self.roles(found))
+                let folders = try await db.folders()
+                for folder in folders { try await sync(folder) }
+                report(.idle)
+            } catch {
+                report(.failed(error.localizedDescription))
+            }
+        } while refreshAgain && !Task.isCancelled
     }
 
     static func roles(_ found: [IMAPClient.Listing]) -> [(path: String, name: String, role: MailFolder.Role)] {
@@ -182,6 +212,10 @@ public actor MailAccount {
             }
             try await db.insert(arrivals, into: folder.id,
                                 freshSince: folder.role == .inbox || folder.role == .other ? fresh : .distantFuture)
+            let unread = arrivals.filter { $0.unread && !$0.deleted }
+            if folder.role == .inbox, known.seeded, known.validity == status.validity, !unread.isEmpty {
+                report(.arrived(Dictionary(unread.map { ($0.key, $0.name) }, uniquingKeysWith: { $1 })))
+            }
             report(.changed)
         }
         try await db.finish(folder.id, signature: status.signature)

@@ -3,6 +3,7 @@ import base64, email, email.policy, http.server, json, re, socketserver, sys, th
 USER, PASSWORD = "robin@studio.example", 'pa"ss\\word'
 MOVE = "--no-move" not in sys.argv
 lock = threading.RLock()
+changed = threading.Condition(lock)
 
 
 class Folder:
@@ -94,8 +95,8 @@ class IMAP(socketserver.StreamRequestHandler):
 
     def handle(self):
         self.out("* OK Practice server ready.")
-        signed, current, writable = False, None, False
-        capabilities = "IMAP4rev1 AUTH=PLAIN SPECIAL-USE UIDPLUS CONDSTORE" + (" MOVE" if MOVE else "")
+        signed, current, writable, count = False, None, False, 0
+        capabilities = "IMAP4rev1 AUTH=PLAIN SPECIAL-USE UIDPLUS CONDSTORE IDLE" + (" MOVE" if MOVE else "")
         while True:
             line = self.rfile.readline()
             if not line:
@@ -136,7 +137,8 @@ class IMAP(socketserver.StreamRequestHandler):
                         name, f.validity, f.next, len(f.messages), sum("\\Seen" not in m["flags"] for m in f.messages), stamp))
                 elif command in ("SELECT", "EXAMINE"):
                     current, writable = folders[args.strip('"')], command == "SELECT"
-                    self.out("* %d EXISTS" % len(current.messages))
+                    count = len(current.messages)
+                    self.out("* %d EXISTS" % count)
                     self.out("* OK [UIDVALIDITY %d] UIDs valid" % current.validity)
                 elif command == "FETCH" and uid:
                     span, _, items = args.partition(" ")
@@ -175,6 +177,20 @@ class IMAP(socketserver.StreamRequestHandler):
                         self.expunge(current, chosen)
                 elif command == "EXPUNGE" and uid:
                     self.expunge(current, [m for m in self.uids(args, current) if "\\Deleted" in m["flags"]])
+                elif command == "IDLE":
+                    self.out("+ idling")
+                    done = threading.Event()
+                    def wait():
+                        self.rfile.readline()
+                        with lock:
+                            done.set()
+                            changed.notify_all()
+                    threading.Thread(target=wait, daemon=True).start()
+                    while not done.is_set():
+                        if len(current.messages) != count:
+                            count = len(current.messages)
+                            self.out("* %d EXISTS" % count)
+                        changed.wait()
                 elif command == "CREATE":
                     folders[args.strip('"')] = Folder()
                 elif command == "APPEND":
@@ -314,6 +330,7 @@ class Calendar(http.server.BaseHTTPRequestHandler):
                 folders[name].validity += 1
             else:
                 folders[name].add(re.sub(rb"\r?\n", b"\r\n", text), flags, self.headers.get("X-Date"))
+            changed.notify_all()
         self.answer(200)
 
 

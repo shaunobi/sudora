@@ -29,7 +29,7 @@ import SwiftUI
     var body: some Scene {
         Window("Sudora", id: "inbox") {
             InboxScreen(mail: appDelegate.mail)
-                .frame(minWidth: 900, minHeight: 520)
+                .frame(minWidth: 900, minHeight: 470)
         }
         .defaultSize(width: 1230, height: 820)
         .commands {

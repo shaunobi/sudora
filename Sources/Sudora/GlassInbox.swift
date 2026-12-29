@@ -20,8 +20,11 @@ extension InboxScreen {
                                 .padding(.horizontal, 22)
                                 .frame(height: 74)
 
-                            messages(inbox)
-                                .background(Color.white)
+                            HStack(spacing: 0) {
+                                messages(inbox)
+                                Minimap(inbox: inbox, mail: mail, pictures: mail.pictures, place: mail.reader.place)
+                            }
+                            .background(Color.white)
 
                             GlassActions(inbox: inbox, mail: mail, reader: mail.reader)
                                 .padding(.horizontal, 18)
@@ -84,7 +87,7 @@ private struct GlassSubject: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 icon(.tag, inbox.message.tagged ? "tag.fill" : "tag")
-                icon(.toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
+                icon(inbox.message.unread ? .markRead : .toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
                 Divider().frame(height: 18)
                 Text("\(ordinal) of \(messages.count)")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
@@ -115,14 +118,12 @@ private struct GlassActions: View {
     @ObservedObject var mail: MailStore
     @ObservedObject var reader: ScrollHandle
 
-    private var walk: Bool { inbox.navigation == .readThrough }
     private var context: Bool { inbox.contextAnchorID != nil }
 
-    private var pageAction: MailAction { reader.moreBelow || inbox.canPage(.forward) ? .pageDown : .forward }
+    private var pageAction: MailAction { reader.moreBelow ? .pageDown : .forward }
 
     private var pageLabel: String {
         if reader.moreBelow { return "Read more" }
-        if inbox.canPage(.forward) { return "Newer reply" }
         if !inbox.canStep(.forward) { return "End" }
         return inbox.nextIsUnread ? "Next unread" : "Next"
     }
@@ -136,16 +137,6 @@ private struct GlassActions: View {
                     pager
                 }
                 HStack(spacing: 10) {
-                    if walk {
-                        Text("\(inbox.thread.messages.count) in thread").foregroundStyle(.secondary)
-                    } else {
-                        Button { mail.perform(.startTriage) } label: {
-                            Text("\(inbox.unreadCount.formatted()) unread left")
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(inbox.unreadCount == 0)
-                        .help(MailAction.startTriage.hint)
-                    }
                     Spacer(minLength: 4)
                     decisions
                 }
@@ -187,10 +178,10 @@ private struct GlassActions: View {
             Button { mail.perform(.pageUp) } label: {
                 Label("Page up", systemImage: "arrow.up.to.line").labelStyle(.iconOnly)
             }
-            .disabled(!reader.moreAbove && !inbox.canPage(.backward))
+            .disabled(!reader.moreAbove && !inbox.canPage(.forward))
             .help(MailAction.pageUp.hint)
             Button { mail.perform(pageAction) } label: {
-                Label(pageLabel, systemImage: "arrow.down.to.line")
+                Label(pageLabel, systemImage: reader.moreBelow ? "arrow.down.to.line" : "chevron.up")
             }
             .disabled(!reader.moreBelow && !inbox.canStep(.forward))
             .help(pageAction.hint)
@@ -202,7 +193,7 @@ private struct GlassActions: View {
         HStack(spacing: 9) {
             button(.archive, inbox.thread.move == .archive ? "Keep in folder" : "Archive", "archivebox")
             button(.delete, inbox.thread.move == .delete ? "Don’t delete" : "Delete", "trash")
-            button(.toggleRead, inbox.message.unread ? "Mark read" : "Mark unread",
+            button(inbox.message.unread ? .markRead : .toggleRead, inbox.message.unread ? "Mark read" : "Mark unread",
                    inbox.message.unread ? "envelope.open" : "envelope.badge")
             Button { mail.perform(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 .buttonStyle(.glassProminent)
