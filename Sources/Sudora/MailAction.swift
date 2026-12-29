@@ -17,7 +17,7 @@ struct MailKey: Equatable {
 }
 
 enum MailAction: CaseIterable {
-    case forward, backward, upThread, downThread, older, newer, returnToAnchor
+    case forward, backward, newest, oldest, upThread, downThread, older, newer, returnToAnchor
     case pageDown, pageUp, jumpDown, jumpUp, down, up, freePageDown, freePageUp
     case listDown, listUp, listPageDown, listPageUp
     case markRead, toggleRead, archive, delete, tag, undo, save
@@ -49,6 +49,8 @@ enum MailAction: CaseIterable {
         switch self {
         case .forward: Spec(.navigate, "Next message", MailKey("K"))
         case .backward: Spec(.navigate, "Previous message", MailKey("J"))
+        case .newest: Spec(.navigate, "Go to newest message", MailKey("Home"))
+        case .oldest: Spec(.navigate, "Go to oldest message", MailKey("End"))
         case .upThread: Spec(.navigate, "Next thread up", MailKey("K", shift: true))
         case .downThread: Spec(.navigate, "Previous thread down", MailKey("J", shift: true))
         case .older: Spec(.navigate, "Older message in this thread", MailKey("["))

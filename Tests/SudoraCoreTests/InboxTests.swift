@@ -129,6 +129,30 @@ final class InboxTests: XCTestCase {
         assertCounts(inbox)
     }
 
+    func testNewestFirstTriageKeepsGoingDown() throws {
+        var list = UnreadFilter()
+        var inbox = try XCTUnwrap(Inbox(threads: list.threads(SampleMail().threads), unreadOnly: true))
+        inbox.moveToEnd(.forward)
+        XCTAssertEqual(inbox.message.id, "timeline-1")
+        XCTAssertFalse(inbox.canStep(.forward))
+        XCTAssertEqual(inbox.unreadCount, 10)
+        inbox.step(.backward)
+        XCTAssertEqual(inbox.message.id, "forecast-1")
+        inbox.decide(.archive)
+        XCTAssertEqual(inbox.message.id, "visit-1", "Archiving continues in the same direction.")
+        inbox.moveToEnd(.backward)
+        XCTAssertEqual(inbox.message.id, "training-1")
+        inbox.decide(.archive)
+        XCTAssertEqual(inbox.message.id, "contract-1")
+
+        var all = try sample(.readThrough)
+        all.moveToEnd(.forward)
+        XCTAssertEqual(all.message.id, all.threads[0].messages[0].id)
+        all.moveToEnd(.backward)
+        XCTAssertEqual(all.message.id, all.threads.last?.messages.last?.id)
+        XCTAssertTrue(all.take().edited.isEmpty)
+    }
+
     func testReadThroughStartsWithOldestUnreadThreadAndCrossesThreads() throws {
         var inbox = try sample(.readThrough)
         let expected = Array(inbox.threads.reversed().flatMap { $0.messages.reversed() }.map(\.id)

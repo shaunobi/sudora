@@ -37,6 +37,7 @@ Changes to mail wait on your Mac, and threads to archive or delete carry a mark.
 | Keys | Action |
 | --- | --- |
 | K / J | Next message up / previous message down. Shift jumps a thread. |
+| Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |

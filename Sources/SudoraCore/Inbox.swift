@@ -33,6 +33,7 @@ public struct Inbox: Sendable {
     public private(set) var threads: [MailThread] = []
     public private(set) var navigation: Navigation
     public private(set) var unreadOnly = false
+    public private(set) var heading = Direction.forward
 
     public var thread: MailThread { threads[focus.thread] }
     public var message: MailMessage { thread.messages[focus.message] }
@@ -96,7 +97,7 @@ public struct Inbox: Sendable {
             if untouched, !Self.waiting(message) { start(navigation) }
         } else if startingOver {
             focus = Position(thread: 0, message: 0)
-            start(navigation)
+            if heading == .forward { start(navigation) } else { focus = end(.forward) ?? focus }
         } else {
             focus = entry(in: min(max(place - 1, 0), threads.count - 1))
             landed = true
@@ -108,6 +109,7 @@ public struct Inbox: Sendable {
         self.navigation = navigation
         anchor = nil
         landed = true
+        heading = .forward
         if let target = arrivalOrder.first(where: { Self.waiting(item(at: $0)) && threads[$0.thread].move == nil }) {
             focus = navigation == .triage ? target : entry(in: target.thread)
         }
@@ -181,6 +183,7 @@ public struct Inbox: Sendable {
     public mutating func moveThread(_ delta: Int) -> Bool {
         let i = focus.thread + delta
         guard delta != 0, threads.indices.contains(i) else { return false }
+        heading = delta < 0 ? .forward : .backward
         return move(to: entry(in: i))
     }
 
@@ -237,11 +240,27 @@ public struct Inbox: Sendable {
 
     public func canStep(_ direction: Direction) -> Bool { neighbor(direction) != nil }
 
-    public var nextIsUnread: Bool { neighbor(.forward).map { Self.waiting(item(at: $0)) } ?? false }
+    private func end(_ direction: Direction) -> Position? {
+        if unreadOnly {
+            func open(_ p: Position) -> Bool { route.contains(item(at: p).id) && threads[p.thread].move == nil }
+            return direction == .forward ? arrivalOrder.last(where: open) : arrivalOrder.first(where: open)
+        }
+        guard direction == .backward else { return threads.firstIndex { $0.move == nil }.map { Position(thread: $0, message: 0) } }
+        return threads.lastIndex { $0.move == nil }.map { Position(thread: $0, message: threads[$0].messages.count - 1) }
+    }
+
+    public mutating func moveToEnd(_ direction: Direction) {
+        heading = direction == .forward ? .backward : .forward
+        anchor = nil
+        if let target = end(direction) { move(to: target) }
+    }
+
+    public var nextIsUnread: Bool { neighbor(heading).map { Self.waiting(item(at: $0)) } ?? false }
 
     @discardableResult
     public mutating func step(_ direction: Direction) -> Bool {
         guard let next = neighbor(direction) else { return false }
+        if anchor == nil { heading = direction }
         return move(to: next, inContext: anchor != nil)
     }
 
@@ -309,7 +328,8 @@ public struct Inbox: Sendable {
 
     private mutating func leaveThread() {
         anchor = nil
-        if let next = neighbor(.forward) ?? neighbor(.backward), next.thread != focus.thread { move(to: next) }
-        else if let next = neighborThread(.forward) ?? neighborThread(.backward) { move(to: next) }
+        let back: Direction = heading == .forward ? .backward : .forward
+        if let next = neighbor(heading) ?? neighbor(back), next.thread != focus.thread { move(to: next) }
+        else if let next = neighborThread(heading) ?? neighborThread(back) { move(to: next) }
     }
 }

@@ -484,6 +484,8 @@ enum MailPanel: Identifiable {
         case .forwardMail: respond(.forward, value.message); return
         case .forward: value.step(.forward)
         case .backward: value.step(.backward)
+        case .newest: value.moveToEnd(.forward)
+        case .oldest: value.moveToEnd(.backward)
         case .downThread: value.moveThread(1)
         case .upThread: value.moveThread(-1)
         case .older: value.moveMessage(1)
@@ -498,7 +500,7 @@ enum MailPanel: Identifiable {
         case .undo: value.decide(.undo)
         default: return
         }
-        update(value, atBottom: action == .pageUp, reveal: action == .undo)
+        update(value, atBottom: action == .pageUp, reveal: [.undo, .newest, .oldest].contains(action))
     }
 
     private func review() {

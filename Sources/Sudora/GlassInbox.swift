@@ -120,11 +120,11 @@ private struct GlassActions: View {
 
     private var context: Bool { inbox.contextAnchorID != nil }
 
-    private var pageAction: MailAction { reader.moreBelow ? .pageDown : .forward }
+    private var pageAction: MailAction { reader.moreBelow ? .pageDown : inbox.heading == .forward ? .forward : .backward }
 
     private var pageLabel: String {
         if reader.moreBelow { return "Read more" }
-        if !inbox.canStep(.forward) { return "End" }
+        if !inbox.canStep(inbox.heading) { return "End" }
         return inbox.nextIsUnread ? "Next unread" : "Next"
     }
 
@@ -181,9 +181,9 @@ private struct GlassActions: View {
             .disabled(!reader.moreAbove && !inbox.canPage(.forward))
             .help(MailAction.pageUp.hint)
             Button { mail.perform(pageAction) } label: {
-                Label(pageLabel, systemImage: reader.moreBelow ? "arrow.down.to.line" : "chevron.up")
+                Label(pageLabel, systemImage: reader.moreBelow ? "arrow.down.to.line" : inbox.heading == .forward ? "chevron.up" : "chevron.down")
             }
-            .disabled(!reader.moreBelow && !inbox.canStep(.forward))
+            .disabled(!reader.moreBelow && !inbox.canStep(inbox.heading))
             .help(pageAction.hint)
         }
         .buttonStyle(.glass)

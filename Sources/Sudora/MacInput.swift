@@ -203,6 +203,8 @@ private extension MailKey {
         case 126: key = "↑"
         case 121: key = "Page Down"
         case 116: key = "Page Up"
+        case 115: key = "Home"
+        case 119: key = "End"
         case 53: key = "Esc"
         case 49: key = "Space"
         default:
