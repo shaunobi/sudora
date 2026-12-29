@@ -42,7 +42,7 @@ Messages are written in the reader, as part of their thread. ⌘↩ puts a messa
 | K / J | Next message up / previous message down. Shift jumps a thread. Hold to keep moving. |
 | Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
-| Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |
+| Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. Option pages without leaving the message you’re on. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
 | M · U · Space | Mark read, mark unread or read, tag. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |

@@ -14,9 +14,12 @@ import SudoraCore
     private weak var scrollView: NSScrollView?
     private weak var row: NSView?
     private var rowID: String?
-    private var landing: (id: String, target: Landing)?
+    private var landing: (id: String, target: Landing, edge: CGFloat?)?
+    private var glide: (start: CGFloat, end: CGFloat, began: CFTimeInterval, duration: CFTimeInterval)?
+    private var ticker: CADisplayLink?
     private var refreshPending = false
     private var held: String?
+    private var expected: CGFloat = 0
     let place = ReaderPlace()
 
     @Published private(set) var moreAbove = false
@@ -43,6 +46,9 @@ import SudoraCore
                                    name: NSView.boundsDidChangeNotification, object: clip)
                 center.addObserver(self, selector: #selector(changed(_:)),
                                    name: NSView.frameDidChangeNotification, object: view)
+                for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+                    center.addObserver(self, selector: #selector(takenOver(_:)), name: name, object: scroll)
+                }
             }
         }
         rowID = id
@@ -50,6 +56,8 @@ import SudoraCore
     }
 
     @objc private func changed(_ notification: Notification) { refreshSoon() }
+
+    @objc private func takenOver(_ notification: Notification) { stopGliding() }
 
     private func refreshSoon() {
         guard !refreshPending else { return }
@@ -61,16 +69,22 @@ import SudoraCore
         }
     }
 
-    func reveal(_ id: String, at target: Landing) {
-        landing = (id, target)
+    func reveal(_ id: String, at target: Landing, beside neighbor: Inbox.Direction? = nil) {
+        var edge: CGFloat?
+        if let neighbor, let g = geometry() {
+            edge = min(g.viewport.height, max(0, (neighbor == .backward ? g.message.maxY : g.message.minY) - g.top))
+        }
+        stopGliding()
+        landing = (id, target, edge)
+        expected = 0
         refreshSoon()
     }
 
-    func hold(_ id: String) { held = id }
+    func hold(_ id: String) { (held, expected) = (id, 0) }
 
-    func release(_ id: String) {
+    func release(_ id: String, height: CGFloat) {
         guard held == id else { return }
-        held = nil
+        (held, expected) = (nil, height)
         refreshSoon()
     }
 
@@ -96,22 +110,27 @@ import SudoraCore
         guard let g = geometry() else { return }
         if let request = landing {
             guard request.id == rowID else { return }
-            if held == request.id {
+            let entersFromBelow = if case .bottom = request.target { true } else { false }
+            if let edge = request.edge {
+                scroll(to: (entersFromBelow ? g.message.maxY : g.message.minY) - edge)
+            } else if held == request.id {
                 scroll(to: g.message.minY)
-                return
             }
+            if held == request.id || g.message.height < expected { return }
+            expected = 0
             landing = nil
+            guard let g = geometry() else { return }
+            let peek = request.edge == nil ? 0 : min(SmartPager.peek, g.viewport.height / 6)
             let lowerEdge = g.message.maxY - g.viewport.height
+            let go = { (y: CGFloat) in request.edge == nil ? self.scroll(to: y) : self.glide(to: y) }
             switch request.target {
             case .saved(let position):
                 scroll(to: position)
             case .top, .bottom:
                 if g.message.height <= g.viewport.height {
-                    scroll(to: min(g.message.minY, max(lowerEdge, g.top)))
-                } else if case .bottom = request.target {
-                    scroll(to: lowerEdge)
+                    go(min(g.message.minY, max(lowerEdge, g.top)))
                 } else {
-                    scroll(to: g.message.minY)
+                    go(entersFromBelow ? lowerEdge + peek : g.message.minY - peek)
                 }
             }
         }
@@ -128,7 +147,38 @@ import SudoraCore
         }
     }
 
+    // Klein and Bederson, "Benefits of Animated Scrolling" (2005): 300 ms suits reading.
+    private func glide(to y: CGFloat, over duration: CFTimeInterval = 0.3) {
+        guard let scrollView, let document = scrollView.documentView, let g = geometry() else { return }
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              scrollView.window?.occlusionState.contains(.visible) == true else { return scroll(to: y) }
+        let end = min(max(0, document.bounds.height - g.viewport.height), max(0, y))
+        guard abs(end - g.top) > 0.5 else { return stopGliding() }
+        glide = (g.top, end, CACurrentMediaTime(), duration)
+        guard ticker == nil else { return }
+        ticker = scrollView.displayLink(target: self, selector: #selector(tick))
+        ticker?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick() {
+        guard let glide else { return stopGliding() }
+        let progress = min(1, max(0, (CACurrentMediaTime() - glide.began) / glide.duration))
+        move(to: glide.start + (glide.end - glide.start) * (1 - pow(1 - progress, 3)))
+        if progress == 1 { stopGliding() }
+    }
+
+    private func stopGliding() {
+        glide = nil
+        ticker?.invalidate()
+        ticker = nil
+    }
+
     func scroll(to y: CGFloat) {
+        stopGliding()
+        move(to: y)
+    }
+
+    private func move(to y: CGFloat) {
         guard let scrollView, let document = scrollView.documentView, let g = geometry() else { return }
         let clip = scrollView.contentView
         var proposed = clip.bounds
@@ -146,8 +196,12 @@ import SudoraCore
         guard let g = geometry() else { return }
         let page = [.freePageDown, .freePageUp, .listPageDown, .listPageUp].contains(action)
         let up = [.up, .freePageUp, .listUp, .listPageUp].contains(action)
-        let amount: CGFloat = page ? max(36, g.viewport.height - 46) : 36
-        scroll(to: g.top + (up ? -amount : amount))
+        guard rowID != nil else {
+            let amount: CGFloat = page ? max(36, g.viewport.height - 46) : 36
+            return scroll(to: g.top + (up ? -amount : amount))
+        }
+        let amount = page ? SmartPager.amount(g.viewport.height) : 36
+        glide(to: (glide?.end ?? g.top) + (up ? -amount : amount), over: page ? 0.3 : 0.12)
     }
 
     private func destination(_ direction: Inbox.Direction, _ g: Geometry) -> CGFloat? {
@@ -156,8 +210,9 @@ import SudoraCore
 
     func pageReachedBoundary(_ direction: Inbox.Direction, of id: String) -> Bool {
         guard id == rowID, landing == nil, let g = geometry() else { return false }
-        guard let target = destination(direction, g) else { return true }
-        scroll(to: target)
+        let settled = Geometry(viewport: g.viewport.offsetBy(dx: 0, dy: (glide?.end ?? g.top) - g.top), message: g.message)
+        guard let target = destination(direction, settled) else { return true }
+        glide(to: target)
         return false
     }
 }

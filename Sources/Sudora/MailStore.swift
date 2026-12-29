@@ -483,6 +483,12 @@ enum MailPanel: Identifiable {
         panel = nil
     }
 
+    private static func neighbor(from old: Inbox, to new: Inbox) -> Inbox.Direction? {
+        guard old.thread.id == new.thread.id, let a = old.thread.messages.firstIndex(where: { $0.id == old.message.id }),
+              let b = new.thread.messages.firstIndex(where: { $0.id == new.message.id }), abs(a - b) == 1 else { return nil }
+        return b > a ? .backward : .forward
+    }
+
     func didDismissPanel() {
         guard let action = queuedCommand else { return }
         queuedCommand = nil
@@ -494,15 +500,17 @@ enum MailPanel: Identifiable {
         commit(&next)
         let previous = inbox
         let previousAnchor = previous?.contextAnchorID
+        let neighbor = reveal || skimming ? nil : previous.flatMap { Self.neighbor(from: $0, to: next) }
         if previousAnchor == nil, next.contextAnchorID != nil { anchor = (reader.offset, list.offset) }
         inbox = next
         if phase == .ready, previous?.thread.id != next.thread.id { contents = [:] }
+        if previous?.message.id != next.message.id, contents[next.message.id]?.html != nil { reader.hold(next.message.id) }
         loadContents()
         if let point = anchor, previousAnchor == next.message.id, next.contextAnchorID == nil {
             reader.reveal(next.message.id, at: .saved(point.reader))
             list.scroll(to: point.list)
         } else if reveal || previous?.message.id != next.message.id {
-            reader.reveal(next.message.id, at: atBottom ? .bottom : .top)
+            reader.reveal(next.message.id, at: atBottom ? .bottom : .top, beside: neighbor)
             if reveal || previous?.thread.id != next.thread.id { revealList += 1 }
         }
         if next.contextAnchorID == nil { anchor = nil }
