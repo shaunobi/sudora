@@ -34,7 +34,7 @@ cat > $app/Contents/Info.plist <<'PLIST'
 </plist>
 PLIST
 plutil -replace CFBundleVersion -string $(date +%Y%m%d.%H%M%S) $app/Contents/Info.plist
-identity=$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ {print $2; exit}')
+identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ && !dev {dev=$2} /Developer ID Application/ && !id {id=$2} END {print dev ? dev : id}')
 codesign --force --sign "${identity:--}" $app
 touch $app
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $app
