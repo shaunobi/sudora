@@ -166,16 +166,16 @@ struct InboxScreen: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let inbox, inbox.newCount > 0, !mail.searching {
+                if let inbox, inbox.unreadCount > 0, !mail.searching {
                     Button { mail.perform(.startTriage) } label: {
                         HStack(spacing: 5) {
-                            Text("\(inbox.newCount.formatted()) new").fontWeight(.semibold)
+                            Text("Oldest").fontWeight(.semibold)
                             Image(systemName: "arrow.up.right")
                         }
                         .padding(.vertical, 4)
                     }
-                    .help("Start triage at the oldest new message")
-                    .accessibilityLabel("Start triage at the oldest of \(inbox.newCount) new messages")
+                    .help("Go to the oldest unread message")
+                    .accessibilityLabel("Go to the oldest of \(inbox.unreadCount) unread messages")
                 }
                 if mail.searching { Button("Done") { mail.endSearch() } }
             }

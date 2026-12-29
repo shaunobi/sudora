@@ -221,7 +221,7 @@ enum MailPanel: Identifiable {
     private func show(_ rows: [MailThread]) {
         var next = inbox
         if next == nil || !next!.refresh(rows) {
-            next = Inbox(threads: rows, navigation: searching ? .readThrough : navigation)
+            next = Inbox(threads: rows, navigation: searching ? .readThrough : navigation, atOldestUnread: !searching)
             if let next { reader.reveal(next.message.id, at: .top) }
             revealList += 1
         } else if next!.message.id != inbox!.message.id {

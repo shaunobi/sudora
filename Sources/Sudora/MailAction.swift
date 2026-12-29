@@ -85,7 +85,7 @@ enum MailAction: CaseIterable {
         case .folders: Spec(.mailbox, "Go to folder or draft…", MailKey("G"))
         case .unreadOnly: Spec(.mailbox, "Filter to unread")
         case .startReadThrough: Spec(.mailbox, "Read through every message", MailKey("R", option: true))
-        case .startTriage: Spec(.mailbox, "Triage from oldest new message", MailKey("T", option: true))
+        case .startTriage: Spec(.mailbox, "Triage from oldest unread message", MailKey("T", option: true))
         case .refresh: Spec(.mailbox, "Check for new mail", MailKey("R", command: true))
         case .commands: Spec(.mailbox, "Find commands and shortcuts", MailKey("K", command: true), MailKey("?"))
         case .calendar: Spec(.mailbox, "Connect a calendar…")

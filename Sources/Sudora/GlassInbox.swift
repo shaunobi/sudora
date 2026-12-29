@@ -124,7 +124,7 @@ private struct GlassActions: View {
         if reader.moreBelow { return "Read more" }
         if inbox.canPage(.forward) { return "Newer reply" }
         if !inbox.canStep(.forward) { return "End" }
-        return inbox.nextIsNew ? "Next new" : "Next"
+        return inbox.nextIsUnread ? "Next unread" : "Next"
     }
 
     var body: some View {
@@ -140,10 +140,10 @@ private struct GlassActions: View {
                         Text("\(inbox.thread.messages.count) in thread").foregroundStyle(.secondary)
                     } else {
                         Button { mail.perform(.startTriage) } label: {
-                            Text("\(inbox.newCount) new left")
+                            Text("\(inbox.unreadCount.formatted()) unread left")
                         }
                         .buttonStyle(.plain)
-                        .disabled(inbox.newCount == 0)
+                        .disabled(inbox.unreadCount == 0)
                         .help(MailAction.startTriage.hint)
                     }
                     Spacer(minLength: 4)

@@ -18,11 +18,13 @@ There are three builds. They share the same mail and settings on the Mac.
 | `testing` | Saves read marks. Sends only to your own address, plus any listed one per line in `test-addresses.txt` in the data folder. Archives and deletes only mail from your own address. |
 | `full` | Everything. |
 
+The script signs the app with your Apple Development or Developer ID certificate if the Mac has one, so the Keychain recognizes each new build. Without one, macOS asks for access to the saved password after every build.
+
 `swift run Sudora` also works. Set `SUDORA_STAGE` to choose the build and `SUDORA_HOME` to use a different data folder. “Look around with sample mail” opens 18 fictional conversations without an account.
 
 ## Reading and changing mail
 
-Newest mail is always on top. **Triage** starts at the oldest new message and works up. **Read through** visits every message, including your replies.
+Newest mail is always on top. Sudora opens on the oldest unread message, or on the newest message when everything is read. **Triage** works up from there through unread mail. **Read through** visits every message, including your replies.
 
 A message is marked read when you move to it with K or J. Press U while you’re on it to mark it unread, and it stays unread when you move on. The message shown when the app opens is marked read once you step away from it.
 

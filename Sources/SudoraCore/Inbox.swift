@@ -42,10 +42,10 @@ public struct Inbox: Sendable {
     public private(set) var taggedCount = 0
     public private(set) var queuedCount = 0
 
-    public init?(threads: [MailThread], navigation: Navigation = .triage) {
+    public init?(threads: [MailThread], navigation: Navigation = .triage, atOldestUnread: Bool = true) {
         self.navigation = navigation
         guard load(threads) else { return nil }
-        start(navigation)
+        if atOldestUnread { start(navigation) }
     }
 
     private mutating func load(_ rows: [MailThread]) -> Bool {
@@ -64,10 +64,12 @@ public struct Inbox: Sendable {
         (newCount, unreadCount, taggedCount, queuedCount) = (0, 0, 0, 0)
         for message in rows.lazy.flatMap(\.messages) {
             count(message, 1)
-            if message.isNew { route.insert(message.id) }
+            if Self.waiting(message) { route.insert(message.id) }
         }
         return true
     }
+
+    private static func waiting(_ message: MailMessage) -> Bool { message.unread && !message.sent }
 
     private mutating func count(_ message: MailMessage, _ amount: Int) {
         if message.isNew { newCount += amount }
@@ -80,6 +82,7 @@ public struct Inbox: Sendable {
         let current = message.id
         let place = focus.thread
         let returning = contextAnchorID
+        let untouched = landed && Self.waiting(message)
         guard load(rows) else { return false }
         history.removeAll { edit in edit.before.contains { arrivalIndex[$0.id] == nil } }
         anchor = nil
@@ -88,6 +91,7 @@ public struct Inbox: Sendable {
             if let returning, let index = arrivalIndex[returning], arrivalOrder[index].thread == focus.thread {
                 anchor = arrivalOrder[index]
             }
+            if untouched, !Self.waiting(message) { start(navigation) }
         } else {
             focus = entry(in: min(max(place - 1, 0), threads.count - 1))
             landed = true
@@ -99,7 +103,7 @@ public struct Inbox: Sendable {
         self.navigation = navigation
         anchor = nil
         landed = true
-        if let target = arrivalOrder.first(where: { item(at: $0).isNew }) {
+        if let target = arrivalOrder.first(where: { Self.waiting(item(at: $0)) && threads[$0.thread].move == nil }) {
             focus = navigation == .triage ? target : entry(in: target.thread)
         }
     }
@@ -175,7 +179,7 @@ public struct Inbox: Sendable {
 
     private func entry(in index: Int) -> Position {
         let messages = threads[index].messages
-        let first = navigation == .readThrough ? messages.count - 1 : (messages.lastIndex(where: \.isNew) ?? 0)
+        let first = navigation == .readThrough ? messages.count - 1 : (messages.lastIndex(where: Self.waiting) ?? 0)
         return Position(thread: index, message: first)
     }
 
@@ -238,7 +242,7 @@ public struct Inbox: Sendable {
 
     public func canStep(_ direction: Direction) -> Bool { neighbor(direction) != nil }
 
-    public var nextIsNew: Bool { neighbor(.forward).map { item(at: $0).isNew } ?? false }
+    public var nextIsUnread: Bool { neighbor(.forward).map { Self.waiting(item(at: $0)) } ?? false }
 
     @discardableResult
     public mutating func step(_ direction: Direction) -> Bool {

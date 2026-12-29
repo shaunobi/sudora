@@ -14,18 +14,18 @@ final class InboxTests: XCTestCase {
                         all.filter(\.queued).count], file: file, line: line)
     }
 
-    func testOpensOldestNewMessageWithNewestThreadOnTop() throws {
+    func testOpensOldestUnreadMessageWithNewestThreadOnTop() throws {
         let inbox = try sample()
         XCTAssertEqual(inbox.threads.count, 18)
         XCTAssertEqual(inbox.threads.map { $0.messages[0].date }, inbox.threads.map { $0.messages[0].date }.sorted(by: >))
-        XCTAssertEqual(inbox.message.id, "visit-2")
+        XCTAssertEqual(inbox.message.id, "training-1")
         XCTAssertEqual([inbox.newCount, inbox.unreadCount, inbox.queuedCount], [6, 10, 0])
     }
 
     func testEnteringMarksReadAndUnreadSticksWhenLeaving() throws {
         var inbox = try sample()
         XCTAssertTrue(inbox.step(.forward))
-        XCTAssertEqual(inbox.message.id, "drawings-1")
+        XCTAssertEqual(inbox.message.id, "contract-1")
         XCTAssertFalse(inbox.message.unread, "A message is read as soon as it is entered.")
         XCTAssertFalse(inbox.message.isNew)
         XCTAssertTrue(inbox.message.queued)
@@ -34,7 +34,7 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(inbox.message.unread)
         XCTAssertFalse(inbox.message.queued, "Unread again matches the server, so nothing is queued.")
         inbox.step(.forward)
-        let left = try XCTUnwrap(inbox.threads.flatMap(\.messages).first { $0.id == "drawings-1" })
+        let left = try XCTUnwrap(inbox.threads.flatMap(\.messages).first { $0.id == "contract-1" })
         XCTAssertTrue(left.unread)
         assertCounts(inbox)
     }
@@ -57,6 +57,50 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(fresh.threads(read).isEmpty)
     }
 
+    func testOpeningAndQuittingChangesNothing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try MailDatabase(directory: folder)
+        for navigation in [Inbox.Navigation.triage, .readThrough] {
+            var inbox = try sample(navigation)
+            XCTAssertTrue(inbox.refresh(inbox.threads))
+            let output = inbox.take()
+            XCTAssertTrue(output.edited.isEmpty)
+            XCTAssertTrue(output.decisions.isEmpty)
+            try await database.save(output)
+        }
+        let changes = try await database.changes()
+        XCTAssertTrue(changes.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("decisions.jsonl").path))
+    }
+
+    private func marked(_ threads: [MailThread], unread: Set<String>) -> [MailThread] {
+        threads.map { thread in
+            MailThread(id: thread.id, subject: thread.subject, messages: thread.messages.map { m in
+                MailMessage(id: m.id, folder: m.folder, name: m.name, address: m.address, date: m.date, preview: m.preview, sent: m.sent,
+                            movable: m.movable, hasAttachments: false, guess: nil, unreadOnServer: unread.contains(m.id),
+                            flags: .init(isNew: false, unread: unread.contains(m.id)))
+            })
+        }
+    }
+
+    func testOpensOnTheOldestUnreadEvenWhenNothingIsNew() throws {
+        let all = try SampleMail().threads
+        var inbox = try XCTUnwrap(Inbox(threads: marked(all, unread: ["visit-1", "drawings-1", "timeline-1"])))
+        XCTAssertEqual(inbox.newCount, 0)
+        XCTAssertEqual(inbox.message.id, "drawings-1")
+        XCTAssertTrue(inbox.message.unread)
+        XCTAssertTrue(inbox.refresh(marked(all, unread: ["visit-1", "timeline-1"])))
+        XCTAssertEqual(inbox.message.id, "visit-1", "Mail read elsewhere moves the starting place on.")
+        XCTAssertTrue(inbox.step(.forward))
+        XCTAssertEqual(inbox.message.id, "timeline-1")
+        XCTAssertTrue(inbox.take().edited.allSatisfy { !$0.unread })
+        let read = try XCTUnwrap(Inbox(threads: marked(all, unread: [])))
+        XCTAssertEqual(read.message.id, read.threads[0].messages[0].id)
+        let results = try XCTUnwrap(Inbox(threads: marked(all, unread: ["drawings-1"]), atOldestUnread: false))
+        XCTAssertEqual(results.message.id, results.threads[0].messages[0].id)
+    }
+
     func testMailShownAtLaunchStaysUnreadUntilSteppingAway() throws {
         var inbox = try sample()
         XCTAssertTrue(inbox.message.unread)
@@ -72,12 +116,12 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(inbox.unreadCount, 9, "U decides, even for the first message.")
     }
 
-    func testTriageWalksTheSameNewMailInBothDirectionsThenContinues() throws {
+    func testTriageWalksTheSameUnreadMailInBothDirectionsThenContinues() throws {
         var inbox = try sample()
         inbox.open()
-        let order = ["visit-2", "drawings-1", "research-1", "visit-1", "forecast-1", "timeline-1"]
+        let order = ["training-1", "contract-1", "checkin-1", "brief-1", "visit-2", "drawings-1", "research-1", "visit-1", "forecast-1", "timeline-1"]
         for id in order.dropFirst() {
-            XCTAssertTrue(inbox.nextIsNew)
+            XCTAssertTrue(inbox.nextIsUnread)
             XCTAssertTrue(inbox.step(.forward))
             XCTAssertEqual(inbox.message.id, id)
         }
@@ -86,12 +130,12 @@ final class InboxTests: XCTestCase {
             XCTAssertTrue(inbox.step(.backward))
             XCTAssertEqual(inbox.message.id, id)
         }
-        XCTAssertTrue(inbox.step(.backward), "Older mail stays reachable after the last new message.")
+        XCTAssertTrue(inbox.step(.backward), "Older mail stays reachable after the last unread message.")
         XCTAssertEqual(inbox.newCount, 0)
         assertCounts(inbox)
     }
 
-    func testReadThroughStartsWithOldestNewThreadAndCrossesThreads() throws {
+    func testReadThroughStartsWithOldestUnreadThreadAndCrossesThreads() throws {
         var inbox = try sample(.readThrough)
         let expected = Array(inbox.threads.reversed().flatMap { $0.messages.reversed() }.map(\.id)
             .drop { $0 != inbox.message.id })
