@@ -290,6 +290,8 @@ final class InboxTests: XCTestCase {
             SmartPager.destination(direction: direction, viewport: CGRect(x: 0, y: top, width: 800, height: 600), message: letter)
         }
         XCTAssertNil(page(.forward, 100))
+        XCTAssertNil(page(.forward, 100 - SmartPager.peek), "The strip of the message above counts as the top.")
+        XCTAssertNil(page(.backward, 850 + SmartPager.peek))
         XCTAssertEqual(page(.backward, 100), 500)
         XCTAssertEqual(page(.backward, 500), 850)
         XCTAssertNil(page(.backward, 849.7), "Pixel rounding must not strand the reader.")

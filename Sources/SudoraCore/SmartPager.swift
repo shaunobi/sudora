@@ -1,11 +1,15 @@
 import CoreGraphics
 
 public enum SmartPager {
+    public static let peek: CGFloat = 69
+
+    public static func amount(_ height: CGFloat) -> CGFloat { height * 2 / 3 }
+
     public static func destination(
         direction: Inbox.Direction, viewport: CGRect, message: CGRect
     ) -> CGFloat? {
         guard viewport.height > 0, message.height > 0 else { return viewport.minY }
-        let amount = viewport.height * 2 / 3
+        let amount = amount(viewport.height)
         let tolerance: CGFloat = 1
         switch direction {
         case .backward:

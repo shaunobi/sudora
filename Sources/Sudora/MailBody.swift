@@ -7,7 +7,7 @@ struct MailBody: View {
     let content: MessageContent
     let images: Bool
     let inline: [String: String]
-    let ready: () -> Void
+    let ready: (CGFloat) -> Void
     let pictured: (CGImage) -> Void
     let mailto: (URL) -> Void
     @State private var height: CGFloat = 60
@@ -16,7 +16,7 @@ struct MailBody: View {
         if let html = content.html {
             DesignedMail(page: HTMLText.page(html, images: images, inline: inline), images: images, mailto: mailto, pictured: pictured) {
                 height = $0
-                ready()
+                ready($0)
             }
             .frame(height: height)
             .frame(maxWidth: .infinity)
@@ -28,8 +28,8 @@ struct MailBody: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: 675, alignment: .leading)
-                .onAppear(perform: ready)
-                .onChange(of: id) { ready() }
+                .onAppear { ready(0) }
+                .onChange(of: id) { ready(0) }
                 .environment(\.openURL, OpenURLAction { url in
                     if url.scheme == "mailto" { mailto(url); return .handled }
                     return ["http", "https"].contains(url.scheme) ? .systemAction : .discarded
@@ -71,12 +71,14 @@ private struct DesignedMail: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
         var parent: DesignedMail
         var loaded: String?
+        private var finished = false
         private var drawing: Task<Void, Never>?
         init(_ parent: DesignedMail) { self.parent = parent }
 
         func load(_ view: WKWebView) {
             guard loaded != parent.page else { return }
             loaded = parent.page
+            finished = false
             let page = parent.page
             let rules = parent.images ? #"[{"trigger":{"url-filter":".*","resource-type":["document","style-sheet","script","font","raw","svg-document","media","popup"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
                 : #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
@@ -99,9 +101,13 @@ private struct DesignedMail: NSViewRepresentable {
             return action.navigationType == .other && url.scheme == "about" ? .allow : .cancel
         }
 
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { measure(view) }
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            finished = true
+            measure(view)
+        }
 
         func measure(_ view: WKWebView) {
+            guard finished else { return }
             let script = """
             (() => { const b = document.body; if (!b) return 0; b.style.zoom = 1;
             const w = document.documentElement.clientWidth, s = b.scrollWidth;

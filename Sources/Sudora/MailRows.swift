@@ -278,7 +278,7 @@ struct MessageRow: View {
             }
             MailBody(id: message.id, content: content, images: mail.imagesAllowed.contains(message.id),
                      inline: mail.inline[message.id] ?? [:]) {
-                mail.reader.release(message.id)
+                mail.reader.release(message.id, height: $0)
             } pictured: { mail.pictures.set(message.id, $0) } mailto: { mail.write(to: $0) }
             if !content.attachments.isEmpty { attachments(content.attachments) }
             if message.draft != nil, mail.canPerform(.edit) {
