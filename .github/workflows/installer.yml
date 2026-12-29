@@ -1,0 +1,69 @@
+name: Installer
+on:
+  push:
+    branches: [main, claude/project-thread-74pres]
+    paths-ignore: ["**.md"]
+permissions:
+  contents: write
+concurrency: installer-${{ github.ref }}
+defaults:
+  run:
+    shell: zsh -euo pipefail {0}
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        run: |
+          git init -q .
+          git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
+          git checkout -q FETCH_HEAD
+      - name: Test the reading build
+        run: SUDORA_STAGE=reading swift test --scratch-path .build/test-reading
+      - name: Test the full build
+        run: SUDORA_STAGE=full swift test --scratch-path .build/test-full
+      - name: Build a test installer
+        if: github.ref != 'refs/heads/main'
+        run: scripts/installer.sh
+      - name: Check the installer
+        if: github.ref != 'refs/heads/main'
+        run: |
+          hdiutil attach -quiet -readonly -mountpoint .build/mounted .build/Sudora.dmg
+          ls -l .build/mounted
+          codesign --verify --strict --verbose=2 .build/mounted/Sudora.app
+          codesign -dv .build/mounted/Sudora.app
+          lipo -archs .build/mounted/Sudora.app/Contents/MacOS/Sudora
+          plutil -p .build/mounted/Sudora.app/Contents/Info.plist
+          ditto .build/mounted/Sudora.app .build/copied/Sudora.app
+          hdiutil detach -quiet .build/mounted
+          SUDORA_HOME=$RUNNER_TEMP/sudora .build/copied/Sudora.app/Contents/MacOS/Sudora &
+          sleep 15
+          kill -0 $!
+          test -f $RUNNER_TEMP/sudora/mail.sqlite
+          kill $!
+      - name: Build and publish the release
+        if: github.ref == 'refs/heads/main'
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          export NOTARY_KEY=$RUNNER_TEMP/notary.p8
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          secret=$(uuidgen)
+          print -r -- $NOTARY_KEY_TEXT > $NOTARY_KEY
+          print -r -- $CERTIFICATE | base64 --decode > $RUNNER_TEMP/certificate.p12
+          security create-keychain -p $secret $keychain
+          security set-keychain-settings $keychain
+          security unlock-keychain -p $secret $keychain
+          security import $RUNNER_TEMP/certificate.p12 -k $keychain -P $CERTIFICATE_PASSWORD -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k $secret $keychain > /dev/null
+          security list-keychains -d user -s $keychain login.keychain-db
+          scripts/installer.sh release
+          version=$(plutil -extract CFBundleVersion raw .build/installer/Sudora.app/Contents/Info.plist)
+          gh release create $version .build/Sudora.dmg --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --title "Sudora $version" --generate-notes
