@@ -24,8 +24,7 @@ jobs:
           git checkout -q FETCH_HEAD
       - name: Test
         run: SUDORA_STAGE=${{ matrix.stage }} swift test
-  installer:
-    if: github.ref != 'refs/heads/main'
+  updates:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -34,26 +33,11 @@ jobs:
           git init -q .
           git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
           git checkout -q FETCH_HEAD
-      - name: Build a test installer
-        run: scripts/installer.sh
-      - name: Check the installer
-        run: |
-          hdiutil attach -quiet -readonly -mountpoint .build/mounted .build/Sudora.dmg
-          ls -l .build/mounted
-          codesign --verify --strict --verbose=2 .build/mounted/Sudora.app
-          codesign -dv .build/mounted/Sudora.app
-          lipo -archs .build/mounted/Sudora.app/Contents/MacOS/Sudora
-          plutil -p .build/mounted/Sudora.app/Contents/Info.plist
-          ditto .build/mounted/Sudora.app .build/copied/Sudora.app
-          hdiutil detach -quiet .build/mounted
-          SUDORA_HOME=$RUNNER_TEMP/sudora .build/copied/Sudora.app/Contents/MacOS/Sudora &
-          sleep 15
-          kill -0 $!
-          test -f $RUNNER_TEMP/sudora/mail.sqlite
-          kill $!
+      - name: Install a copy with Homebrew and let it update itself
+        run: scripts/update-test.sh
   release:
     if: github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, updates]
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
@@ -88,3 +72,11 @@ jobs:
           scripts/installer.sh release
           version=$(plutil -extract CFBundleVersion raw .build/installer/Sudora.app/Contents/Info.plist)
           gh release create $version .build/Sudora.dmg --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --title "Sudora $version" --generate-notes
+          scripts/cask.sh > cask.rb
+          git fetch -q https://github.com/$GITHUB_REPOSITORY main
+          git checkout -q FETCH_HEAD
+          mkdir -p Casks
+          mv cask.rb Casks/sudora.rb
+          git add Casks
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Release Sudora $version"
+          git push -q https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY HEAD:main

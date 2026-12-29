@@ -21,6 +21,21 @@ The script signs the app with your Apple Development or Developer ID certificate
 
 `swift run Sudora` also works. Set `SUDORA_STAGE` to choose the build and `SUDORA_HOME` to use a different data folder. “Look around with sample mail” opens 18 fictional conversations without an account.
 
+## Install and update
+
+Sudora needs macOS 26+ on Apple silicon with FileVault turned on. Install it with [Homebrew](https://brew.sh):
+
+```bash
+brew tap shaunobi/sudora https://github.com/shaunobi/sudora
+brew install --cask shaunobi/sudora/sudora
+```
+
+About ten seconds after it opens, an installed copy runs the same two commands you would, in the background: `brew update`, then `brew upgrade --cask shaunobi/sudora/sudora`. Sudora stays open while Homebrew replaces it, and the new version starts the next time you open it. Mail, drafts and unsaved changes stay. Homebrew’s output from the last check is in `updates.log`, next to the mail.
+
+Copies that Homebrew didn’t install never update themselves. That includes builds from `scripts/app.sh` and `Sudora.dmg` from the [latest release](https://github.com/shaunobi/sudora/releases/latest).
+
+Every push to `main` that changes more than documents is tested, signed, checked by Apple and released by GitHub, which then commits the new version to `Casks/sudora.rb`. Pull before the next push.
+
 ## Reading and changing mail
 
 The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. In other folders, press ⌥T to list only unread threads.
@@ -75,5 +90,5 @@ None of this is built yet.
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
 - Show the calendar itself, with shared availability.
-- Support Google and Microsoft accounts, and package the app for download.
+- Support Google and Microsoft accounts.
 - Predict decisions with a System 1 model, one that makes fast, intuitive judgments. Kev and Laya are two examples. Compare them and future models on the same real decisions, separate from sample data. Give each model only the context available before the action. Match predictions by decision ID and model version.
