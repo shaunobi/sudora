@@ -4,30 +4,39 @@ on:
     branches: [main, claude/project-thread-74pres]
     paths-ignore: ["**.md"]
 permissions:
-  contents: write
+  contents: read
 concurrency: installer-${{ github.ref }}
 defaults:
   run:
     shell: zsh -euo pipefail {0}
 jobs:
-  build:
+  test:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        stage: [reading, full]
     steps:
       - name: Get the code
         run: |
           git init -q .
           git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
           git checkout -q FETCH_HEAD
-      - name: Test the reading build
-        run: SUDORA_STAGE=reading swift test --scratch-path .build/test-reading
-      - name: Test the full build
-        run: SUDORA_STAGE=full swift test --scratch-path .build/test-full
+      - name: Test
+        run: SUDORA_STAGE=${{ matrix.stage }} swift test
+  installer:
+    if: github.ref != 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        run: |
+          git init -q .
+          git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
+          git checkout -q FETCH_HEAD
       - name: Build a test installer
-        if: github.ref != 'refs/heads/main'
         run: scripts/installer.sh
       - name: Check the installer
-        if: github.ref != 'refs/heads/main'
         run: |
           hdiutil attach -quiet -readonly -mountpoint .build/mounted .build/Sudora.dmg
           ls -l .build/mounted
@@ -42,8 +51,20 @@ jobs:
           kill -0 $!
           test -f $RUNNER_TEMP/sudora/mail.sqlite
           kill $!
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Get the code
+        run: |
+          git init -q .
+          git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
+          git checkout -q FETCH_HEAD
       - name: Build and publish the release
-        if: github.ref == 'refs/heads/main'
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
