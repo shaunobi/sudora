@@ -35,6 +35,7 @@ public struct Inbox: Sendable {
     public private(set) var unreadOnly = false
     public private(set) var heading = Direction.forward
 
+    public var threadIndex: Int { focus.thread }
     public var thread: MailThread { threads[focus.thread] }
     public var message: MailMessage { thread.messages[focus.message] }
     public var contextAnchorID: String? { anchor.map { item(at: $0).id } }

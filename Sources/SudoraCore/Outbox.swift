@@ -25,6 +25,19 @@ extension Draft {
     }
 }
 
+extension Outgoing {
+    public static func answer(_ answer: Invitation.Answer, to message: MailMessage, content: MessageContent, own: Address) -> Draft? {
+        guard let text = content.calendar, let invitation = Invitation(text), let organizer = invitation.organizer else { return nil }
+        var draft = Outgoing.draft(.reply, to: message, content: content, own: own.email)
+        draft.to = join([organizer])
+        draft.subject = (answer == .accept ? "Accepted: " : "Declined: ") + invitation.title
+        draft.body = "\(own.label) has \(answer == .accept ? "accepted" : "declined") this invitation."
+        (draft.invitation, draft.answer) = (text, answer)
+        (draft.state, draft.queuedAt) = (.waiting, .now)
+        return draft
+    }
+}
+
 extension [MailThread] {
     public func withoutDrafts() -> [MailThread] {
         compactMap { thread in

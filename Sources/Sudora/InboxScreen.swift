@@ -66,12 +66,6 @@ struct InboxScreen: View {
             case .discard(let draft):
                 Alert(title: Text("Delete this unsent message?"), message: Text("It can’t be recovered."),
                       primaryButton: .destructive(Text("Delete")) { mail.remove(draft) }, secondaryButton: .cancel())
-            case .answer(let invitation, let answer):
-                Alert(title: Text(answer == .accept ? "Accept “\(invitation.title)”?" : "Decline “\(invitation.title)”?"),
-                      message: Text("Sudora will email your reply to \(invitation.organizer?.full ?? "the organizer")"
-                                    + (answer == .accept ? " and add the meeting to \(mail.calendar?.name ?? "your calendar")." : ".")),
-                      primaryButton: .default(Text(answer == .accept ? "Accept" : "Decline")) { mail.confirm(invitation, answer) },
-                      secondaryButton: .cancel())
             }
         }
         .onOpenURL { mail.write(to: $0) }
@@ -156,34 +150,12 @@ struct InboxScreen: View {
             .animation(.easeOut(duration: 0.3), value: mail.arrived)
             .padding(.horizontal, 17).frame(height: 74)
             Divider()
-            if let inbox { rows(inbox) } else {
+            if let inbox { ThreadList(inbox: inbox, mail: mail) } else {
                 Text(mail.searching ? mail.query.isEmpty ? "Type to search. Return moves to the results." : "No messages"
                      : mail.unreadOnly ? "Nothing unread. Press ⌥R to read through all your mail." : "No messages")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(24)
                     .frame(maxHeight: .infinity)
             }
-        }
-    }
-
-    private func rows(_ inbox: Inbox) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(inbox.threads) { thread in
-                        Button { mail.selectThread(thread.id) } label: {
-                            ThreadRow(thread: thread, selected: thread.id == inbox.thread.id,
-                                      arrived: thread.messages.contains { mail.arrived[$0.id] != nil })
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(thread.id == inbox.thread.id ? .isSelected : [])
-                        .id(thread.id)
-                    }
-                }
-                .padding(7)
-                .background(ScrollProbe(handle: mail.list))
-            }
-            .onChange(of: inbox.thread.id, initial: true) { proxy.scrollTo(inbox.thread.id) }
-            .onChange(of: mail.revealList) { proxy.scrollTo(inbox.thread.id) }
         }
     }
 

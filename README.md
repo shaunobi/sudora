@@ -35,11 +35,11 @@ The mail server tells Sudora about new inbox mail right away if it supports IMAP
 
 Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
 
-Messages are written in the reader, as part of their thread. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Quitting never sends anything.
+Messages are written in the reader, as part of their thread. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
 
 | Keys | Action |
 | --- | --- |
-| K / J | Next message up / previous message down. Shift jumps a thread. |
+| K / J | Next message up / previous message down. Shift jumps a thread. Hold to keep moving. |
 | Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. |

@@ -26,11 +26,10 @@ enum MailPanel: Identifiable {
     enum Phase { case opening, setup, sample, ready }
 
     enum Question: Identifiable {
-        case removeAccount, answer(Invitation, Invitation.Answer), discard(Draft)
+        case removeAccount, discard(Draft)
         var id: String {
             switch self {
             case .removeAccount: "remove"
-            case .answer: "answer"
             case .discard: "discard"
             }
         }
@@ -70,6 +69,8 @@ enum MailPanel: Identifiable {
     private var arriving: String?
     private var cameFrom: String?
     private var revealing = false
+    private var skimming = false
+    private var loading: Task<Void, Never>?
     private var database: MailDatabase?
     private var account: MailAccount?
     private var sample: [MailThread] = []
@@ -109,7 +110,7 @@ enum MailPanel: Identifiable {
             self.database = database
             drafts = try await database.drafts()
             for var draft in drafts where draft.status == .sending {
-                draft.state = .writing
+                draft.state = draft.answer == nil ? .writing : .waiting
                 keep(draft)
                 problem = "Sudora closed while sending “\(draft.subject)”, so it may have been sent. Check your Sent folder before sending it again."
             }
@@ -349,7 +350,10 @@ enum MailPanel: Identifiable {
         let missing = thread.messages.contains { $0.draft == nil && contents[$0.id] == nil }
         guard missing else { loadInline(); return }
         if inbox.message.draft == nil { reader.hold(inbox.message.id) }
-        Task {
+        loading?.cancel()
+        loading = Task { [skimming] in
+            if skimming { try? await Task.sleep(for: .milliseconds(150)) }
+            guard !Task.isCancelled else { return }
             do {
                 let loaded = try await database.contents(thread)
                 guard self.inbox?.thread.id == thread.id else { return }
@@ -424,6 +428,7 @@ enum MailPanel: Identifiable {
         if action.worksWithoutMail { return true }
         guard let inbox else { return false }
         if let draft = inbox.message.draft {
+            if action == .edit, drafts.contains(where: { $0.answer != nil && $0.key(own: own.email) == inbox.message.id }) { return false }
             if action == .edit || action == .delete { return draft == .writing || draft == .waiting && !busy }
             if [.tag, .reply, .replyAll, .forwardMail].contains(action) { return false }
         }
@@ -499,7 +504,9 @@ enum MailPanel: Identifiable {
         leaveEditorIfMoved()
     }
 
-    func perform(_ action: MailAction) {
+    func perform(_ action: MailAction, repeating: Bool = false) {
+        skimming = repeating
+        defer { skimming = false }
         guard canPerform(action) else { return }
         switch action {
         case .commands: panel = .commands; return
@@ -635,36 +642,37 @@ enum MailPanel: Identifiable {
             draft.state = .sending
             try await database.save(draft)
             keep(draft)
-            let warning = try await account.send(draft)
+            let password = try draft.answer == nil ? nil : calendar.map { try Keychain.password(service: "calendar", account: $0.user) }
+            let warning = try await account.send(draft, calendar: calendar, calendarPassword: password)
             draft.state = .sent
             keep(draft)
             if let warning { problems.append(warning) }
             return true
         } catch {
-            draft.state = error as? MailError == .uncertain ? .writing : .waiting
+            draft.state = error as? MailError == .uncertain && draft.answer == nil ? .writing : .waiting
             keep(draft)
             problems.append("“\(name)” wasn’t sent. \(error.localizedDescription)")
             return false
         }
     }
 
-    private func answer(_ answer: Invitation.Answer) {
-        guard let inbox, let invitation = invitation(inbox.message.id) else { return }
-        if answer == .accept && calendar == nil { panel = .calendar } else { question = .answer(invitation, answer) }
+    func answer(to id: String) -> Draft? {
+        drafts.first { $0.answer != nil && $0.replyingTo == id && $0.status == .waiting }
     }
 
-    func confirm(_ invitation: Invitation, _ answer: Invitation.Answer) {
-        guard let account else { return }
-        busy = true
-        Task {
-            do {
-                let password = try calendar.map { try Keychain.password(service: "calendar", account: $0.user) }
-                let warning = try await account.answer(invitation, answer, calendar: calendar, calendarPassword: password)
-                status = answer == .accept ? "Accepted. The meeting is on your calendar." : "Declined."
-                if let warning { problem = warning }
-            } catch { problem = error.localizedDescription }
-            busy = false
+    private func answer(_ answer: Invitation.Answer) {
+        guard let message = inbox?.message, let content = contents[message.id] else { return }
+        let queued = self.answer(to: message.id)
+        if let queued, queued.answer == answer { remove(queued); return }
+        if let sendProblem { problem = sendProblem; return }
+        if answer == .accept && calendar == nil { panel = .calendar; return }
+        guard var draft = Outgoing.answer(answer, to: message, content: content, own: own) else {
+            problem = "This invitation doesn’t say who to reply to."
+            return
         }
+        if let queued { draft.id = queued.id } else { drafts.insert(draft, at: 0) }
+        keep(draft)
+        placeDrafts(focus: message.id)
     }
 
     func connect(_ found: CalendarServer.Found, user: String, password: String) async throws {
@@ -719,13 +727,13 @@ enum MailPanel: Identifiable {
         var draft = draft
         guard [.writing, .waiting].contains(draft.status), !busy || draft.status == .writing else { return }
         if !drafts.contains(where: { $0.id == draft.id }) { drafts.insert(draft, at: 0) }
-        if draft.status == .waiting {
+        if draft.status == .waiting, draft.answer == nil {
             draft.state = .writing
             keep(draft)
         }
         panel = nil
         if let message = inbox?.message, message.draft == nil { cameFrom = message.id }
-        editing = draft.id
+        if draft.answer == nil { editing = draft.id }
         let key = draft.key(own: own.email)
         if isMainList || inbox?.thread.messages.contains(where: { $0.id == draft.replyingTo || $0.id == key }) == true {
             placeDrafts(focus: key)

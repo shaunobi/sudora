@@ -120,6 +120,10 @@ struct ReviewPanel: View {
             }
             Text(item.draft.subject.isEmpty ? "(No subject)" : item.draft.subject).fontWeight(.semibold)
             Text(item.draft.body.trimmingCharacters(in: .whitespacesAndNewlines)).lineLimit(8).foregroundStyle(.secondary)
+            if let answer = item.draft.answer {
+                Label(answer == .accept ? "Adds the meeting to \(mail.calendar?.name ?? "your calendar")."
+                      : "If the meeting is on your calendar, it’s marked as declined.", systemImage: "calendar")
+            }
             if !item.draft.files.isEmpty { Label(item.draft.files.map(\.name).joined(separator: ", "), systemImage: "paperclip") }
             ForEach(item.review.blocking, id: \.self) { Label("Won’t be sent. " + $0, systemImage: "xmark.octagon.fill").foregroundStyle(Color.rose) }
             ForEach(item.review.warnings, id: \.self) { warning in

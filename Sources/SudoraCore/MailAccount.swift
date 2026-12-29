@@ -337,33 +337,22 @@ public actor MailAccount {
         #endif
     }
 
-    public func send(_ draft: Draft) async throws -> String? {
+    public func send(_ draft: Draft, calendar: CalendarSettings? = nil, calendarPassword: String? = nil) async throws -> String? {
         #if CHANGES
-        return try await deliver(Outgoing.message(draft, from: Address(name: settings.name, email: settings.email)))
+        var extra: [Outgoing.Piece] = []
+        if let answer = draft.answer, let invitation = draft.invitation.flatMap(Invitation.init) {
+            if let calendar, let calendarPassword {
+                try await CalendarServer(user: calendar.user, password: calendarPassword)
+                    .save(invitation, answer: answer, own: settings.email, in: calendar.calendar)
+            } else if answer == .accept {
+                throw MailError.missing("Connect your calendar first, so the meeting can be added to it.")
+            }
+            extra.append(Outgoing.Piece(type: "text/calendar; charset=utf-8; method=REPLY", headers: [],
+                                        data: Data(invitation.reply(own: settings.email, answer: answer).utf8)))
+        }
+        return try await deliver(Outgoing.message(draft, from: Address(name: settings.name, email: settings.email), extra: extra))
         #else
         throw Stage.Refusal(errorDescription: "This version only reads mail. Sending is turned off.")
-        #endif
-    }
-
-    public func answer(_ invitation: Invitation, _ answer: Invitation.Answer,
-                       calendar: CalendarSettings?, calendarPassword: String?) async throws -> String? {
-        #if CHANGES
-        guard let organizer = invitation.organizer else { throw MailError.missing("This invitation doesn’t say who to reply to.") }
-        if let calendar, let calendarPassword {
-            try await CalendarServer(user: calendar.user, password: calendarPassword)
-                .save(invitation, answer: answer, own: settings.email, in: calendar.calendar)
-        } else if answer == .accept {
-            throw MailError.missing("Connect your calendar first, so the meeting can be added to it.")
-        }
-        var draft = Draft()
-        draft.to = Outgoing.join([organizer])
-        draft.subject = (answer == .accept ? "Accepted: " : "Declined: ") + invitation.title
-        draft.body = "\(settings.name.isEmpty ? settings.email : settings.name) has \(answer == .accept ? "accepted" : "declined") this invitation."
-        let reply = Outgoing.Piece(type: "text/calendar; charset=utf-8; method=REPLY", headers: [],
-                                   data: Data(invitation.reply(own: settings.email, answer: answer).utf8))
-        return try await deliver(Outgoing.message(draft, from: Address(name: settings.name, email: settings.email), extra: [reply]))
-        #else
-        throw Stage.Refusal(errorDescription: "This version only reads mail. Answering invitations is turned off.")
         #endif
     }
 

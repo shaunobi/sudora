@@ -259,7 +259,8 @@ struct MailKeys: NSViewRepresentable {
             if [.returnToAnchor, .edit].contains(action) && !mail.canPerform(action) {
                 return mail.editor == nil && !window.styleMask.contains(.fullScreen)
             }
-            if !event.isARepeat || action.repeatable { mail.perform(action) }
+            let late = ProcessInfo.processInfo.systemUptime - event.timestamp > 0.05
+            if !event.isARepeat || action.repeatable && !late { mail.perform(action, repeating: event.isARepeat) }
             return true
         }
     }

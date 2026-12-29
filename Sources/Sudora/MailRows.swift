@@ -98,6 +98,7 @@ private struct Indicators: View {
 }
 
 struct ThreadRow: View {
+    static let height: CGFloat = 89
     let thread: MailThread
     let selected: Bool
     var arrived = false
@@ -136,6 +137,7 @@ struct ThreadRow: View {
         .padding(.vertical, 15)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.height)
         .background {
             if selected {
                 RoundedRectangle(cornerRadius: 17, style: .continuous)
@@ -152,6 +154,55 @@ struct ThreadRow: View {
         }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
+    }
+}
+
+@MainActor
+struct ThreadList: View {
+    let inbox: Inbox
+    @ObservedObject var mail: MailStore
+    @State private var visible = CGRect.zero
+    @State private var position = ScrollPosition()
+    private static let inset: CGFloat = 7
+
+    private var drawn: Range<Int> {
+        let count = inbox.threads.count
+        let first = min(count, max(0, Int(visible.minY / ThreadRow.height) - 4))
+        return first..<min(count, first + Int(visible.height / ThreadRow.height) + 10)
+    }
+
+    var body: some View {
+        ScrollView {
+            ZStack(alignment: .top) {
+                Color.clear.frame(height: CGFloat(inbox.threads.count) * ThreadRow.height)
+                ForEach(drawn.map { (index: $0, thread: inbox.threads[$0]) }, id: \.thread.id) { index, thread in
+                    Button { mail.selectThread(thread.id) } label: {
+                        ThreadRow(thread: thread, selected: index == inbox.threadIndex,
+                                  arrived: thread.messages.contains { mail.arrived[$0.id] != nil })
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(index == inbox.threadIndex ? .isSelected : [])
+                    .offset(y: CGFloat(index) * ThreadRow.height)
+                }
+            }
+            .padding(Self.inset)
+            .background(ScrollProbe(handle: mail.list))
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { old, new in
+            visible = new
+            if old.height == 0 { reveal() }
+        }
+        .onChange(of: inbox.thread.id) { reveal() }
+        .onChange(of: mail.revealList) { reveal() }
+    }
+
+    private func reveal() {
+        guard visible.height > 0 else { return }
+        let top = CGFloat(inbox.threadIndex) * ThreadRow.height
+        let bottom = top + ThreadRow.height + 2 * Self.inset
+        if top < visible.minY { position.scrollTo(y: top) }
+        else if bottom > visible.maxY { position.scrollTo(y: bottom - visible.height) }
     }
 }
 
@@ -216,7 +267,7 @@ struct MessageRow: View {
 
     @ViewBuilder private var details: some View {
         if let content = mail.contents[message.id] {
-            if let invitation = mail.invitation(message.id) { InvitationCard(invitation: invitation, mail: mail) }
+            if let invitation = mail.invitation(message.id) { InvitationCard(invitation: invitation, queued: mail.answer(to: message.id)?.answer, mail: mail) }
             if mail.enabled(.images) {
                 HStack(spacing: 10) {
                     Image(systemName: "photo").accessibilityHidden(true)
@@ -264,6 +315,7 @@ struct MessageRow: View {
 @MainActor
 private struct InvitationCard: View {
     let invitation: Invitation
+    let queued: Invitation.Answer?
     @ObservedObject var mail: MailStore
 
     private var time: String {
@@ -273,6 +325,16 @@ private struct InvitationCard: View {
         let sameDay = Calendar.current.isDate(start, inSameDayAs: end)
         return start.formatted(date: .complete, time: .shortened) + " – "
             + end.formatted(date: sameDay ? .omitted : .complete, time: .shortened)
+    }
+
+    private func answer(_ answer: Invitation.Answer, _ title: String, _ action: MailAction) -> some View {
+        Button { mail.perform(action) } label: {
+            if queued == answer { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+        .buttonStyle(.bordered)
+        .tint(queued == answer ? .deepTurquoise : nil)
+        .accessibilityAddTraits(queued == answer ? .isSelected : [])
+        .disabled(!mail.canPerform(action))
     }
 
     var body: some View {
@@ -289,9 +351,12 @@ private struct InvitationCard: View {
                 Text("This meeting was cancelled.").fontWeight(.medium)
             } else if invitation.isRequest {
                 HStack(spacing: 10) {
-                    Button("Accept") { mail.perform(.accept) }.buttonStyle(.borderedProminent).tint(.deepTurquoise)
-                        .disabled(!mail.canPerform(.accept))
-                    Button("Decline") { mail.perform(.decline) }.disabled(!mail.canPerform(.decline))
+                    answer(.accept, "Accept", .accept)
+                    answer(.decline, "Decline", .decline)
+                    if let queued {
+                        Text("Your reply waits until you press $. Click \(queued == .accept ? "Accept" : "Decline") again to take it back.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.top, 3)
             }

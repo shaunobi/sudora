@@ -478,12 +478,24 @@ final class ServerTests: XCTestCase {
         let (account, database, _) = try account(server)
         await account.refresh()
         let threads = try await inbox(database)
-        let text = try await database.contents(threads[0]).values.first?.calendar
-        let invitation = try XCTUnwrap(Invitation(XCTUnwrap(text)))
+        let message = threads[0].messages[0]
+        let contents = try await database.contents(threads[0])
+        let content = try XCTUnwrap(contents[message.id])
+        let own = Address(name: "Robin Davis", email: server.settings.email)
         let calendar = try await CalendarServer(user: "robin", password: server.password).calendars(at: server.web.absoluteString)[0]
         let settings = CalendarSettings(user: "robin", calendar: calendar.url, name: calendar.name)
         for answer in [Invitation.Answer.accept, .decline] {
-            _ = try await account.answer(invitation, answer, calendar: settings, calendarPassword: server.password)
+            let draft = try XCTUnwrap(Outgoing.answer(answer, to: message, content: content, own: own))
+            XCTAssertEqual(draft.recipients, [try XCTUnwrap(Invitation(content.calendar ?? "")?.organizer)])
+            try await database.save(draft)
+            let kept = try await database.drafts()
+            XCTAssertEqual(kept.first { $0.id == draft.id }, draft)
+            let shown = threads.adding([draft], own: own, startingThreads: true)
+            XCTAssertEqual(shown.map(\.messages.count), [2], "The reply waits in the invitation’s thread.")
+            let before = try await server.state()
+            XCTAssertEqual(before.sent.count, answer == .accept ? 0 : 1, "Queueing sends nothing.")
+            if answer == .accept { XCTAssertTrue(before.events.isEmpty) }
+            _ = try await account.send(draft, calendar: settings, calendarPassword: server.password)
             let state = try await server.state()
             XCTAssertEqual(state.events.count, 1)
             XCTAssertTrue(state.events.values.first!.contains("PARTSTAT=\(answer.rawValue)"))

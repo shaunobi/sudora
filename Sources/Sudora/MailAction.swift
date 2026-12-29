@@ -77,8 +77,8 @@ enum MailAction: CaseIterable {
         case .undo: Spec(.message, "Undo last change", MailKey("Z", command: true))
         case .images: Spec(.message, "Load images in this message", MailKey("V"))
         case .openAttachment: Spec(.message, "Open first attachment", MailKey("O"))
-        case .accept: Spec(.message, "Accept invitation")
-        case .decline: Spec(.message, "Decline invitation")
+        case .accept: Spec(.message, "Accept invitation or take it back")
+        case .decline: Spec(.message, "Decline invitation or take it back")
         case .sender: Spec(.message, "Show sending app", MailKey("I"))
         case .compose: Spec(.write, "New message", MailKey("C"), MailKey("N", command: true))
         case .edit: Spec(.write, "Edit unsent message", MailKey("↩"))
@@ -109,7 +109,7 @@ enum MailAction: CaseIterable {
 
     var repeatable: Bool {
         switch self {
-        case .down, .up, .freePageDown, .freePageUp, .listDown, .listUp, .listPageDown, .listPageUp: true
+        case .forward, .backward, .upThread, .downThread, .down, .up, .freePageDown, .freePageUp, .listDown, .listUp, .listPageDown, .listPageUp: true
         default: false
         }
     }

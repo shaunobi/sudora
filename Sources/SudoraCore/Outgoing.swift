@@ -25,6 +25,8 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     public var started = Date.now
     public var state: State?
     public var queuedAt: Date?
+    public var invitation: String?
+    public var answer: Invitation.Answer?
 
     public init() {}
 

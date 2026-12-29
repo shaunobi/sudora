@@ -20,7 +20,7 @@
 - Moving through mail never marks it read. M does. A filled dot means unread and an outlined dot means read, and nothing else marks mail as read.
 - Think in threads. The main list is the inbox plus threads the user started, always by date. There is no title on it and no separate place for unsent mail.
 - The Triage list is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved.
-- Changes and new messages reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
+- Changes, new messages and invitation replies reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.
 
 ## Color palette
