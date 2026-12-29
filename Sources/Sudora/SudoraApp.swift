@@ -1,5 +1,4 @@
 import AppKit
-import Sparkle
 import SwiftUI
 
 #if !arch(arm64)
@@ -8,8 +7,6 @@ import SwiftUI
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let mail = MailStore()
-    let updater = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") == nil ? nil
-        : SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -39,11 +36,6 @@ import SwiftUI
         .defaultSize(width: 1230, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandGroup(after: .appInfo) {
-                if let updater = appDelegate.updater {
-                    Button("Check for Updates…") { updater.checkForUpdates(nil) }
-                }
-            }
             CommandMenu("Mail") {
                 MailActionItems(mail: appDelegate.mail)
             }

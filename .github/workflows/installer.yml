@@ -24,7 +24,8 @@ jobs:
           git checkout -q FETCH_HEAD
       - name: Test
         run: SUDORA_STAGE=${{ matrix.stage }} swift test
-  updates:
+  installer:
+    if: github.ref != 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -33,11 +34,26 @@ jobs:
           git init -q .
           git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
           git checkout -q FETCH_HEAD
-      - name: Install a copy and let it update itself
-        run: scripts/update-test.sh
+      - name: Build a test installer
+        run: scripts/installer.sh
+      - name: Check the installer
+        run: |
+          hdiutil attach -quiet -readonly -mountpoint .build/mounted .build/Sudora.dmg
+          ls -l .build/mounted
+          codesign --verify --strict --verbose=2 .build/mounted/Sudora.app
+          codesign -dv .build/mounted/Sudora.app
+          lipo -archs .build/mounted/Sudora.app/Contents/MacOS/Sudora
+          plutil -p .build/mounted/Sudora.app/Contents/Info.plist
+          ditto .build/mounted/Sudora.app .build/copied/Sudora.app
+          hdiutil detach -quiet .build/mounted
+          SUDORA_HOME=$RUNNER_TEMP/sudora .build/copied/Sudora.app/Contents/MacOS/Sudora &
+          sleep 15
+          kill -0 $!
+          test -f $RUNNER_TEMP/sudora/mail.sqlite
+          kill $!
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [test, updates]
+    needs: test
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
@@ -55,8 +71,6 @@ jobs:
           NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
-          SUDORA_UPDATE_KEY: ${{ vars.UPDATE_KEY }}
-          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           umask 077
@@ -73,5 +87,4 @@ jobs:
           security list-keychains -d user -s $keychain login.keychain-db
           scripts/installer.sh release
           version=$(plutil -extract CFBundleVersion raw .build/installer/Sudora.app/Contents/Info.plist)
-          print -r -- $UPDATE_PRIVATE_KEY | scripts/appcast.sh https://github.com/$GITHUB_REPOSITORY/releases/download/$version/
-          gh release create $version .build/Sudora.dmg .build/appcast/appcast.xml --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --title "Sudora $version" --generate-notes
+          gh release create $version .build/Sudora.dmg --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --title "Sudora $version" --generate-notes
