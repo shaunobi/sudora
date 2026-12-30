@@ -83,6 +83,11 @@ enum EventWords {
         return "\(count) \(unit)\(count == 1 ? "" : "s") before"
     }
 
+    static func removal(_ about: Removal) -> String {
+        "This date was \(about.declined ? "declined" : "removed") in the copy of this event saved last"
+            + (about.saved.map { ", on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "") + ", so it doesn’t count as busy and has no reminder."
+    }
+
     static func disagreement(_ about: Disagreement) -> String {
         var lines: [String] = []
         if about.without > 0 {
@@ -128,9 +133,9 @@ struct EventDetails: View {
                         .font(.callout).foregroundStyle(Color.ink)
                         .padding(9).background(Color.amber.opacity(0.4), in: .rect(cornerRadius: 9))
                     }
-                    if let about = one?.disagreement {
+                    if let text = one?.removal.map(EventWords.removal) ?? one?.disagreement.map(EventWords.disagreement) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Label(EventWords.disagreement(about), systemImage: "exclamationmark.triangle.fill").fixedSize(horizontal: false, vertical: true)
+                            Label(text, systemImage: "exclamationmark.triangle.fill").fixedSize(horizontal: false, vertical: true)
                             Button("Ignore the other copies") { calendar.perform(.ignoreCopies) }.buttonStyle(.link)
                                 .help("Shows only the newest copy of this event. Nothing on the server changes.")
                         }
@@ -138,7 +143,7 @@ struct EventDetails: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(9).background(Color.amber.opacity(0.4), in: .rect(cornerRadius: 9))
                     }
-                    Text(event.title.isEmpty ? "(No title)" : event.title).font(.title2.bold()).strikethrough(event.cancelled).textSelection(.enabled)
+                    Text(event.title.isEmpty ? "(No title)" : event.title).font(.title2.bold()).strikethrough(event.cancelled || one?.removal != nil).textSelection(.enabled)
                     if event.cancelled { Label("Cancelled", systemImage: "xmark.circle.fill").foregroundStyle(Color.rose) }
                     row("clock") {
                         Text(EventWords.when(event))

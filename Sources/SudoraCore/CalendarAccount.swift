@@ -111,7 +111,7 @@ public actor CalendarAccount {
             let id = Self.settling(entry)
             guard entry.calendar == calendar, entry.url != file, !settled.contains(id), let meeting = Meeting(entry.text) else { return nil }
             let days = settled.compactMap { $0.hasPrefix(id + " ") ? Double($0.dropFirst(id.count + 1)) : nil }
-            return (meeting, OtherCopy(meeting: meeting, settled: Set(days.map { Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0)) })))
+            return (meeting, OtherCopy(meeting: meeting, settled: Set(days.map { Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0)) }), saved: entry.saved))
         }
         .sorted { $0.0.version > $1.0.version }.map(\.1)
     }
@@ -146,7 +146,8 @@ public actor CalendarAccount {
             let entries = repeated.contains(uid) ? try await db.entries(uid).filter { !visibleOnly || calendars[$0.calendar]?.visible != false } : found
             guard let (entry, meeting) = best(entries, calendars) else { continue }
             let copies = entries.count { $0.calendar == entry.calendar }
-            result += meeting.occurrences(in: range, calendar: entry.calendar, comparedWith: others(entries, than: entry.url, in: entry.calendar, settled: dismissed))
+            result += meeting.occurrences(in: range, calendar: entry.calendar, comparedWith: others(entries, than: entry.url, in: entry.calendar, settled: dismissed),
+                                          saved: entry.saved, me: me)
                 .map { var one = $0; one.copies = copies; return one }
         }
         for change in changes.values where !visibleOnly || calendars[change.calendar]?.visible != false {
@@ -154,7 +155,7 @@ public actor CalendarAccount {
             let gone = Set(change.extras.map(\.url)), settled = dismissed.union(change.settles ?? [])
             let entries = repeated.contains(change.uid) ? try await db.entries(change.uid).filter { !gone.contains($0.url) } : []
             let others = others(entries, than: change.file?.url, in: change.calendar, settled: settled)
-            result += meeting.occurrences(in: range, calendar: change.calendar, comparedWith: others).map {
+            result += meeting.occurrences(in: range, calendar: change.calendar, comparedWith: others, saved: .distantFuture, me: me).map {
                 var one = $0
                 (one.queued, one.copies) = (true, 1 + change.extras.count)
                 return one
@@ -571,7 +572,7 @@ public actor CalendarAccount {
 
     public func reminders(from now: Date = .now) async throws -> [(id: String, date: Date, event: CalendarEvent)] {
         let shared = Set(try await db.calendars().filter { $0.shared }.map(\.url))
-        return try await occurrences(in: now..<now.addingTimeInterval(8 * 86400)).filter { !shared.contains($0.calendar) && !$0.event.cancelled && $0.event.guest(me)?.status != .declined }
+        return try await occurrences(in: now..<now.addingTimeInterval(8 * 86400)).filter { !shared.contains($0.calendar) && !$0.event.cancelled && $0.removal == nil && $0.event.guest(me)?.status != .declined }
             .flatMap { one in one.event.reminders.map { ("\(one.id)/\($0)", one.start.addingTimeInterval(-Double($0) * 60), one.event) } }
             .filter { $0.1 > now }.sorted { $0.1 < $1.1 }
     }

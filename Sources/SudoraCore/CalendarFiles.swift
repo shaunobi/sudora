@@ -16,6 +16,7 @@ extension CalendarServer {
         let url: URL
         let tag: String
         let text: String
+        var saved: Date?
     }
 
     struct Overview: Sendable {
@@ -34,7 +35,8 @@ extension CalendarServer {
     static func copies(_ data: Data, relativeTo url: URL) throws -> [Copy] {
         try responses(data, relativeTo: url).compactMap { item in
             guard let text = try item.node.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue, !text.isEmpty else { return nil }
-            return Copy(url: item.href, tag: try self.text("getetag", in: item.node) ?? "*", text: text)
+            return Copy(url: item.href, tag: try self.text("getetag", in: item.node) ?? "*", text: text,
+                        saved: try self.text("getlastmodified", in: item.node).flatMap { MailText.formatter("EEE, dd MMM yyyy HH:mm:ss zzz").date(from: $0) })
         }
     }
 
@@ -96,7 +98,7 @@ extension CalendarServer {
         let list = urls.map { "<d:href>\(HTMLText.escape($0.path(percentEncoded: true)))</d:href>" }.joined()
         let (data, response) = try await request("REPORT", calendar, depth: "1", body: """
         <?xml version="1.0"?><c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-        <d:prop><d:getetag/><c:calendar-data/></d:prop>\(list)</c:calendar-multiget>
+        <d:prop><d:getetag/><d:getlastmodified/><c:calendar-data/></d:prop>\(list)</c:calendar-multiget>
         """)
         guard response.statusCode == 207 else { throw MailError.refused("The calendar couldn’t be read (\(response.statusCode)).") }
         return try Self.copies(data, relativeTo: calendar)

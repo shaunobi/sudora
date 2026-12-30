@@ -311,7 +311,8 @@ class Calendar(http.server.BaseHTTPRequestHandler):
             wanted = re.search(r"<c:text-match[^>]*>([^<]*)<", self.text)
             listed = re.findall(r"<d:href>([^<]*)<", self.text)
             escape = lambda t: t.replace("&", "&amp;").replace("<", "&lt;")
-            self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag><cal:calendar-data>%s</cal:calendar-data>" % (tag, escape(text)))
+            self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag><d:getlastmodified>%s</d:getlastmodified><cal:calendar-data>%s</cal:calendar-data>"
+                         % (tag, time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(1.79e9 + tag * 86400)), escape(text)))
                         for path, (tag, text) in events.items() if path.startswith(self.path)
                         and ("UID:" + wanted.group(1) in text if wanted else path in listed)])
 

@@ -7,8 +7,13 @@ public struct CalendarSettings: Codable, Equatable, Sendable {
 
     public init(user: String, calendar: URL, name: String) {
         self.user = user
-        self.calendar = calendar
+        self.calendar = CalendarServer.current(calendar)
         self.name = name
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(user: try values.decode(String.self, forKey: .user), calendar: try values.decode(URL.self, forKey: .calendar), name: try values.decode(String.self, forKey: .name))
     }
 }
 
@@ -58,6 +63,11 @@ public struct CalendarServer: Sendable {
         return (data, http)
     }
 
+    // CalDavBackend::getCalendarObjectByUID in ownCloud 10.16 misses existing copies when events are saved through /remote.php/caldav/.
+    static func current(_ url: URL) -> URL {
+        URL(string: url.absoluteString.replacing("/remote.php/caldav", with: "/remote.php/dav", maxReplacements: 1)) ?? url
+    }
+
     func find(_ properties: String, at url: URL, depth: String = "0") async throws -> [(href: URL, node: XMLElement)] {
         let body = """
         <?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>\(properties)</d:prop></d:propfind>
@@ -89,7 +99,8 @@ public struct CalendarServer: Sendable {
         guard let base = URL(string: typed.contains("://") ? typed : "https://" + typed), base.host != nil else {
             throw MailError.missing("Enter the address of your calendar server.")
         }
-        let folder = base.path.hasSuffix("/") ? String(base.path.dropLast()) : base.path
+        var folder = base.path.hasSuffix("/") ? String(base.path.dropLast()) : base.path
+        if let old = folder.range(of: "/remote.php/caldav") { folder = String(folder[..<old.lowerBound]) }
         var candidates = [base]
         if !folder.contains("remote.php") && !folder.contains("dav") {
             candidates = ["\(folder)/remote.php/dav/", "/.well-known/caldav", folder + "/"].compactMap { URL(string: $0, relativeTo: base)?.absoluteURL }

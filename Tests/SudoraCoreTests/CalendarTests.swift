@@ -221,6 +221,23 @@ final class CalendarTests: XCTestCase {
         XCTAssertEqual(compared(moved, part).map(\.disagreement), [nil, nil, nil], "A copy holding one date says nothing about the others.")
     }
 
+    func testTheCopySavedLastDecidesEachDate() {
+        let weekly = Meeting(event(rule: "FREQ=WEEKLY;COUNT=4", guests: [Self.own, Self.bo]), own: Self.elena), dates = all(weekly)
+        func saved(_ day: Double) -> Date { Date(timeIntervalSince1970: 1.79e9 + day * 86400) }
+        func shown(_ newest: Meeting, _ day: Double, _ others: (Meeting, Double)...) -> [Removal?] {
+            newest.occurrences(in: year, calendar: place, comparedWith: others.map { OtherCopy(meeting: $0.0, settled: [], saved: saved($0.1)) },
+                               saved: saved(day), me: [Self.own.email]).sorted { $0.start < $1.start }.map(\.removal)
+        }
+        var skipped = weekly, declined = weekly, accepted = weekly
+        skipped.events = skipped.events.map { var one = $0; one.lines.append("EXDATE;TZID=America/Los_Angeles:" + dates[1].event.start.value()); return one }
+        declined.answer(.declined, own: Self.own, at: dates[1].key)
+        accepted.answer(.accepted, own: Self.own, at: dates[1].key)
+        XCTAssertEqual(shown(weekly, 9, (skipped, 1)), [nil, Removal(declined: false, saved: saved(1)), nil, nil], "A copy that doesn’t mention a date has no say.")
+        XCTAssertEqual(shown(weekly, 9, (skipped, 1), (declined, 2)), [nil, Removal(declined: true, saved: saved(2)), nil, nil])
+        XCTAssertEqual(shown(skipped, 1, (weekly, 9)), [nil, Removal(declined: false, saved: saved(1)), nil, nil])
+        XCTAssertEqual(shown(weekly, 9, (declined, 2), (accepted, 3)), [nil, nil, nil, nil])
+    }
+
     #if CHANGES
     private func account(_ server: PracticeServer) async throws -> (CalendarAccount, CalendarServer, CalendarAccount.MailSender, URL) {
         let connection = CalendarServer(user: "robin", password: server.password)
@@ -322,7 +339,8 @@ final class CalendarTests: XCTestCase {
 
         var shown = try await account.occurrences(in: ahead)
         XCTAssertEqual(shown.map(\.start), dates.map(\.start), "A date is never hidden because one copy lacks it.")
-        XCTAssertEqual(shown.map(\.disagreement), [nil, nil, Disagreement(copies: 3, without: 1, inNewest: false), nil])
+        XCTAssertEqual(shown.map(\.disagreement), [nil, nil, nil, nil])
+        XCTAssertEqual(shown.map { $0.removal != nil }, [false, false, true, false])
         var found = try await account.cleanUp()
         XCTAssertEqual([found.extra, found.unclear], [0, 1])
         var changes = try await account.changes()

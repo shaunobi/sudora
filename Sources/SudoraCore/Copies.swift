@@ -7,9 +7,15 @@ public struct Disagreement: Equatable, Sendable {
     public internal(set) var times: [DateInterval] = []
 }
 
+public struct Removal: Equatable, Sendable {
+    public let declined: Bool
+    public let saved: Date?
+}
+
 struct OtherCopy {
     let meeting: Meeting
     let settled: Set<Date>
+    var saved = Date.distantPast
 
     static func day(_ one: Occurrence) -> Date { Calendar.current.startOfDay(for: (one.key ?? one.event.start).date) }
 }
@@ -32,6 +38,33 @@ extension Meeting {
                            String(event.end.date.timeIntervalSince1970), String(event.cancelled), event.rule?.value ?? ""].joined(separator: " "))
         }
         return result
+    }
+
+    private func mentions(_ me: Set<String>) -> [(key: Date, removed: Bool, declined: Bool)] {
+        let zones = zones
+        return (master?.all("EXDATE").flatMap(zones.times).map { ($0.date, true, false) } ?? []) + events.compactMap { part in
+            guard let key = key(part)?.date, let event = CalendarEvent(part, zones) else { return nil }
+            let declined = event.guest(me)?.status == .declined && !event.isOrganized(by: me)
+            return (key, event.cancelled || declined, declined && !event.cancelled)
+        }
+    }
+
+    func occurrences(in range: Range<Date>, calendar: URL, comparedWith others: [OtherCopy], saved: Date, me: Set<String>) -> [Occurrence] {
+        let found = occurrences(in: range, calendar: calendar, comparedWith: others)
+        guard !others.isEmpty else { return found }
+        var last: [Date: (saved: Date, removed: Bool, declined: Bool)] = [:]
+        for copy in [OtherCopy(meeting: self, settled: [], saved: saved)] + others {
+            for one in copy.meeting.mentions(me) where last[one.key].map({ $0.saved < copy.saved }) ?? true
+                && !copy.settled.contains(Calendar.current.startOfDay(for: one.key)) { last[one.key] = (copy.saved, one.removed, one.declined) }
+        }
+        return found.map { one in
+            guard let key = one.key?.date, let word = last[key] else { return one }
+            var one = one
+            if word.removed {
+                (one.removal, one.disagreement) = (Removal(declined: word.declined, saved: word.saved > .distantPast && word.saved < .now ? word.saved : nil), nil)
+            } else if one.disagreement?.times.isEmpty == true { one.disagreement = nil }
+            return one
+        }
     }
 
     private func around(_ range: Range<Date>, _ calendar: URL) -> [Occurrence] {

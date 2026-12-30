@@ -79,7 +79,7 @@ Designed email appears as it was designed, with scripts off and internet images 
 
 New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then save and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them.
 
-If the server holds several copies of an event, Sudora shows it once. When the copies disagree about a date, that date stays on the calendar with a warning. Choose “Ignore the other copies” to go by the newest one. “Clean up duplicate copies…” removes extra copies whose dates agree, after **$**.
+If the server holds several copies of an event, Sudora shows it once. The copy saved last decides whether a date of a repeating event was removed or declined, and a removed date stays on the calendar crossed out. When the copies still disagree, the date shows a warning. Choose “Ignore the other copies” to go by the newest one. “Clean up duplicate copies…” removes extra copies whose dates agree, after **$**.
 
 | Keys | Action |
 | --- | --- |

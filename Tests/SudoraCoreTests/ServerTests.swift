@@ -264,6 +264,11 @@ final class ServerTests: XCTestCase {
         let server = try PracticeServer()
         let calendars = try await CalendarServer(user: "robin", password: server.password).calendars(at: server.web.absoluteString)
         XCTAssertEqual(calendars.map(\.name), ["Personal"])
+        let old = try await CalendarServer(user: "robin", password: server.password).calendars(at: server.web.absoluteString + "remote.php/caldav/calendars/robin/personal")
+        XCTAssertEqual(old, calendars, "The old ownCloud address makes a new copy each time an event is saved.")
+        let saved = #"{"user":"robin","name":"Personal","calendar":"https:\/\/cloud.example\/remote.php\/caldav\/calendars\/robin\/personal\/"}"#
+        XCTAssertEqual(try JSONDecoder().decode(CalendarSettings.self, from: Data(saved.utf8)).calendar.absoluteString,
+                       "https://cloud.example/remote.php/dav/calendars/robin/personal/")
     }
 
     #if !CHANGES

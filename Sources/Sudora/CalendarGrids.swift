@@ -16,7 +16,7 @@ struct EventLabel: View {
 
     private var event: CalendarEvent { one.event }
     private var mine: Guest.Status? { event.isOrganized(by: calendar.me) ? nil : event.guest(calendar.me)?.status }
-    private var off: Bool { event.cancelled || mine == .declined }
+    private var off: Bool { event.cancelled || mine == .declined || one.removal != nil }
 
     private var doubtful: Bool { one.disagreement?.inNewest == false }
 
@@ -68,7 +68,7 @@ struct EventLabel: View {
 
     private var tip: String {
         let time = event.start.allDay ? "All day" : (one.start..<max(one.end, one.start)).formatted(date: .omitted, time: .shortened)
-        let state = one.queued ? "Waiting to be saved" : event.cancelled ? "Cancelled" : mine == .waiting ? "Not answered" : mine == .tentative ? "Maybe" : mine == .declined ? "Declined" : ""
+        let state = one.queued ? "Waiting to be saved" : event.cancelled ? "Cancelled" : one.removal != nil ? "Removed" : mine == .waiting ? "Not answered" : mine == .tentative ? "Maybe" : mine == .declined ? "Declined" : ""
         return [event.title.isEmpty ? "(No title)" : event.title, time, event.place, state, one.disagreement == nil ? "" : "Copies disagree"].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

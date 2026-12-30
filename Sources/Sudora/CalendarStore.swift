@@ -253,7 +253,7 @@ import UserNotifications
         case .accept, .maybe, .decline: return changes && (update.map { [.invitation, .changed].contains($0.kind) } ?? selection.map(canAnswer) ?? false)
         case .link: return event.flatMap(link) != nil
         case .write: return event.map { !others($0).isEmpty } == true && mail.phase == .ready
-        case .ignoreCopies: return selection?.disagreement != nil
+        case .ignoreCopies: return selection?.disagreement != nil || selection?.removal != nil
         case .new, .cleanUp: return changes && home != nil
         case .save: return changes && queued > 0 && applying == nil
         case .undo: return canUndo && applying == nil
@@ -415,7 +415,7 @@ import UserNotifications
         guard let account, event.start.date < event.end.date, !event.start.allDay else { return [] }
         let found = (try? await account.occurrences(in: event.start.date..<event.end.date)) ?? []
         let mine = Set(calendars.filter { !$0.shared }.map(\.url))
-        return found.filter { $0.event.uid != event.uid && !$0.event.start.allDay && $0.event.busy && !$0.event.cancelled && $0.start < event.end.date && $0.end > event.start.date
+        return found.filter { $0.event.uid != event.uid && !$0.event.start.allDay && $0.event.busy && !$0.event.cancelled && $0.removal == nil && $0.start < event.end.date && $0.end > event.start.date
             && $0.event.guest(me)?.status != .declined && mine.contains($0.calendar) }
     }
 
