@@ -49,6 +49,8 @@ Moving through mail never marks it read. Press U to mark a message read, and aga
 
 Press P to push a thread to a later date. Pick a time or type one, such as “fri 2pm”, “3 days” or “jan 5”. The thread leaves the list right away and comes back on top, marked Returned, at that time, or earlier if someone replies. U takes the mark off. Dates without a time mean 8 AM. Pushed threads stay in the inbox on the server, so other Macs and mail apps still show them.
 
+When the latest message in a thread is yours, sent or queued, P waits for a reply instead. Pick when you want to hear back by. The thread keeps its place, marked with the date it’s waiting until, and shows in All even if you’ve archived it. A reply ends the wait and arrives like any new mail. Out-of-office replies don’t count. If nobody has replied by then, the thread comes back on top of Unread, marked No reply. Press U when you’re done with it, or P to wait again.
+
 Every message in a thread is shown in full. Text quoted from an earlier message in the thread is folded behind “•••”, unless someone changed it or wrote between its lines. Click “•••” or press . to show or hide it. The outlined message is the current one. Reply, forward and the other keys act on it, and clicking a message makes it current.
 
 The map on the right shows the whole thread as you see it, with the current message outlined and the part on screen shaded. Click a message to go to it, or drag to scroll.
@@ -69,7 +71,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
 | U | Mark read or unread. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
-| P · ⇧P | Push the thread to a later date, see pushed threads and bring one back. |
+| P · ⇧P | Push the thread to a later date, or wait for a reply if the latest message is yours. See pushed and waiting threads and bring one back. |
 | ⌘Z | Undo. |
 | $ | Review, then save changes and send waiting messages. |
 | C · R · A · F | New message, reply, reply all, forward. |

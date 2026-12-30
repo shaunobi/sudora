@@ -14,7 +14,7 @@ extension Draft {
     public func message(own: Address) -> MailMessage {
         MailMessage(id: key(own: own.email), folder: 0, name: own.label, address: own.email, date: queuedAt ?? started,
                     preview: HTMLText.preview(Outgoing.written(body)), sent: true, movable: false, hasAttachments: !files.isEmpty,
-                    guess: nil, unreadOnServer: false, flags: .init(isNew: false, unread: false), draft: status)
+                    guess: nil, unreadOnServer: false, flags: .init(isNew: false, unread: false), draft: status, wait: wait)
     }
 
     public var content: MessageContent {
@@ -45,7 +45,7 @@ extension [MailThread] {
         compactMap { thread in
             guard thread.messages.contains(where: { $0.draft != nil }) else { return thread }
             let messages = thread.messages.filter { $0.draft == nil }
-            return messages.isEmpty ? nil : MailThread(id: thread.id, subject: thread.subject, messages: messages, later: thread.later)
+            return messages.isEmpty ? nil : MailThread(id: thread.id, subject: thread.subject, messages: messages, later: thread.saved)
         }
     }
 
@@ -58,7 +58,7 @@ extension [MailThread] {
             let message = draft.message(own: own)
             guard places[message.id] == nil else { continue }
             if let i = draft.replyingTo.flatMap({ places[$0] }) {
-                rows[i] = MailThread(id: rows[i].id, subject: rows[i].subject, messages: rows[i].messages + [message], later: rows[i].later)
+                rows[i] = MailThread(id: rows[i].id, subject: rows[i].subject, messages: rows[i].messages + [message], later: rows[i].saved)
             } else if startingThreads {
                 let subject = Outgoing.bare(draft.subject)
                 rows.append(MailThread(id: "draft " + draft.id.uuidString, subject: subject.isEmpty ? "New message" : subject, messages: [message]))

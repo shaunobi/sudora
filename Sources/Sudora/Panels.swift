@@ -87,7 +87,8 @@ struct LaterChooser: View {
 
     var body: some View {
         let choices: [Choice] = Later.suggestions().map { choice($0.name, $0.date) }
-        Chooser(prompt: "When? Try “fri 2pm”, “3 days” or “jan 5”", choices: choices, typed: typed) { mail.panel = nil }
+        let examples = "Try “fri 2pm”, “3 days” or “jan 5”"
+        Chooser(prompt: (mail.waitsForReply ? "If no reply by when? " : "When? ") + examples, choices: choices, typed: typed) { mail.panel = nil }
     }
 
     private func typed(_ text: String) -> Choice? {
@@ -105,9 +106,10 @@ struct PushedChooser: View {
     @ObservedObject var mail: MailStore
 
     var body: some View {
-        let prompt: String = mail.pushed.isEmpty ? "Nothing is pushed to later" : "Bring a pushed thread back now"
+        let prompt: String = mail.pushed.isEmpty ? "Nothing is pushed or waiting" : "Bring a pushed thread back, or stop waiting for a reply"
         let choices: [Choice] = mail.pushed.map { thread in
-            Choice(id: thread.id, title: thread.subject, detail: thread.pushedUntil.map(MailDate.later) ?? "") { mail.bringBack(thread) }
+            let date = thread.later.map { MailDate.later($0.date) } ?? ""
+            return Choice(id: thread.id, title: thread.subject, detail: thread.waitingUntil == nil ? date : "If no reply, " + date) { mail.bringBack(thread) }
         }
         Chooser(prompt: prompt, choices: choices) { mail.panel = nil }
     }
@@ -220,6 +222,7 @@ struct ReviewPanel: View {
                 Label(answer == .accept ? "Adds the meeting to \(mail.calendar?.name ?? "your calendar")."
                       : "If the meeting is on your calendar, it’s marked as declined.", systemImage: "calendar")
             }
+            if let wait = item.draft.wait, wait > .now { Label("Comes back if there’s no reply by \(MailDate.later(wait)).", systemImage: "clock") }
             if !item.draft.files.isEmpty { Label(item.draft.files.map(\.name).joined(separator: ", "), systemImage: "paperclip") }
             ForEach(item.review.blocking, id: \.self) { Label("Won’t be sent. " + $0, systemImage: "xmark.octagon.fill").foregroundStyle(Color.rose) }
             ForEach(item.review.warnings, id: \.self) { warning in

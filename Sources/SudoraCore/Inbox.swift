@@ -315,6 +315,9 @@ public struct Inbox: Sendable {
             log(.push, id: id, at: time, before: before, after: before)
             leaveThread()
             return output.decisions.last
+        case .wait:
+            log(.wait, id: id, at: time, before: before, after: before)
+            return output.decisions.last
         case .undo:
             guard let edit = history.popLast(), let index = arrivalIndex[edit.focus] else { return nil }
             focus = arrivalOrder[index]

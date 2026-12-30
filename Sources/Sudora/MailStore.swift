@@ -94,6 +94,7 @@ enum MailPanel: Identifiable {
     private var positions: [String: Int] = [:]
     private var sorting = Sorting()
     private var visited: [MailInbox: Inbox] = [:]
+    private var settled: Set<String> = []
     private var anchor: (reader: CGFloat, list: CGFloat)?
     private var opening = false
     private var afterPanel: (@MainActor @Sendable () -> Void)?
@@ -301,18 +302,22 @@ enum MailPanel: Identifiable {
                     var sorting = try await database.sorting(own: own.email)
                     let isMain = !searching && place?.role == .inbox
                     let sent = isMain && sorting.inboxes.contains(.sent) ? try await database.sentThreads(besides: rows) : []
-                    sorting.sentOnly = Set(sent.map(\.id))
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
                     for draft in drafts where draft.status == .sent {
                         if try await database.contains(draft.key(own: own.email)) { discard(draft.id) }
                     }
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
+                    let away = isMain ? rows.filter { $0.pushedUntil != nil } : []
+                    if isMain { rows.removeAll { $0.pushedUntil != nil } }
+                    let all = (rows + sent).adding(drafts, own: own, startingThreads: isMain)
+                    let gone = Set(sent.map(\.id)).subtracting(settled)
+                    sorting.sentOnly = Set(all.filter { thread in
+                        gone.contains(thread.id) && thread.later == nil && !thread.messages.contains { $0.draft != nil }
+                    }.map(\.id))
                     if isMain {
-                        pushed = rows.filter { $0.pushedUntil != nil }.sorted { $0.pushedUntil! < $1.pushedUntil! }
-                        rows.removeAll { $0.pushedUntil != nil }
+                        pushed = (away + all.filter { $0.waitingUntil != nil }).sorted { $0.later!.date < $1.later!.date }
                         waitForNextReturn()
                     }
-                    let all = rows.adding(drafts, own: own, startingThreads: isMain) + sent
                     let shown = searching || isMain ? all : place.map { listed(all, in: $0.id) } ?? all
                     self.folders = folders
                     if folder == nil { folder = place }
@@ -329,27 +334,55 @@ enum MailPanel: Identifiable {
 
     private func waitForNextReturn() {
         returning?.cancel()
-        guard let next = pushed.first?.pushedUntil else { return }
+        guard let next = pushed.first?.later?.date else { return }
         returning = Task {
             try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 0.5)))
             if !Task.isCancelled { reload() }
         }
     }
 
-    private func setLater(_ thread: MailThread, _ until: Date?) {
+    private func setLater(_ thread: MailThread, _ later: Later?) {
         edits += 1
+        let (until, forReply) = (later?.date, later?.isWait == true)
+        if var draft = drafts.first(where: { $0.key(own: own.email) == thread.messages[0].id }) {
+            draft.wait = until
+            keep(draft)
+            if draft.status == .sent { saveWait(for: draft) }
+            if forReply || thread.waitingUntil != nil { return }
+        }
         pending = Task { [pending] in
             await pending?.value
-            do { try await database?.push(thread, until: until) } catch { problem = "The date couldn’t be saved. " + error.localizedDescription }
+            do { try await database?.push(thread, until: until, forReply: forReply) } catch { problem = "The date couldn’t be saved. " + error.localizedDescription }
         }
     }
+
+    private func saveWait(for draft: Draft) {
+        let until = draft.wait.flatMap { $0 > .now ? $0 : nil }
+        let key = draft.key(own: own.email)
+        pending = Task { [pending] in
+            await pending?.value
+            do { try await database?.wait(forReplyTo: key, answering: draft.replyingTo, until: until) }
+            catch { problem = "The date couldn’t be saved. " + error.localizedDescription }
+        }
+    }
+
+    var waitsForReply: Bool { inbox.map { $0.thread.messages[0].sent || $0.thread.later?.isWait == true } == true }
 
     func push(until: Date) {
         panel = nil
         guard canPush, var value = inbox else { return }
         let thread = value.thread
+        if waitsForReply {
+            value.decide(.wait)
+            update(value)
+            setLater(thread, .waiting(until: until))
+            lastPush = thread
+            status = "Waiting for a reply until " + MailDate.brief(until)
+            mark(thread, .waiting(until: until))
+            return
+        }
         value.decide(.push)
-        setLater(thread, until)
+        setLater(thread, .pushed(until: until))
         update(value)
         lastPush = thread
         status = "Pushed to " + MailDate.later(until)
@@ -363,22 +396,32 @@ enum MailPanel: Identifiable {
         setLater(thread, nil)
         lastPush = nil
         arriving = thread.messages[0].id
-        lists[folder?.id ?? 0]?.keep(thread)
+        if thread.waitingUntil == nil { lists[folder?.id ?? 0]?.keep(thread) }
         reload()
     }
 
     private func undoPush(_ thread: MailThread) {
-        setLater(thread, thread.returned)
+        setLater(thread, thread.later)
         lastPush = nil
         status = ""
+        if everything.contains(where: { $0.id == thread.id }) { mark(thread, thread.later, focus: thread.messages[0].id); return }
         arriving = thread.messages[0].id
         lists[folder?.id ?? 0]?.keep(thread)
         reload()
     }
 
+    private func mark(_ thread: MailThread, _ later: Later?, focus: String? = nil) {
+        if let inbox { gatherEdits(inbox.threads) }
+        if let i = positions[thread.id] { everything[i].later = later }
+        placeDrafts(focus: focus)
+        reload()
+    }
+
     private var canPush: Bool {
-        guard phase == .ready, isMainList, let thread = inbox?.thread, !sorting.sentOnly.contains(thread.id) else { return false }
-        return thread.move == nil && !thread.messages.contains { $0.draft != nil }
+        guard phase == .ready, isMainList, let thread = inbox?.thread, thread.move == nil else { return false }
+        let drafts = thread.messages.compactMap(\.draft)
+        guard waitsForReply else { return drafts.isEmpty && !sorting.sentOnly.contains(thread.id) }
+        return drafts.allSatisfy { $0 == .sent || $0 == .waiting && !busy }
     }
 
     private func listed(_ rows: [MailThread], in folder: Int64) -> [MailThread] {
@@ -449,7 +492,7 @@ enum MailPanel: Identifiable {
 
     private func show(_ all: [MailThread]) {
         if let arriving, sorted, let thread = all.first(where: { $0.messages.contains { $0.id == arriving } }),
-           !sorting.holds(thread.id, in: open) { open = .all }
+           !sorting.holds(thread.id, in: open) { open = sorting.holds(thread.id, in: .all) ? .all : .sent }
         gather(all)
         if sorted { _ = keptUnread(all.filter { sorting.holds($0.id, in: .all) }, in: folder?.id ?? 0) }
         let rows = sorted ? rows(in: open) : all
@@ -652,7 +695,7 @@ enum MailPanel: Identifiable {
         let content = contents[inbox.message.id]
         switch action {
         case .push: return canPush
-        case .toggleRead: return !inbox.message.sent
+        case .toggleRead: return !inbox.message.sent || inbox.thread.returned != nil
         case .archive: return inbox.canMove(.archive) && (searching || folder?.role != .archive)
         case .delete: return inbox.canMove(.delete)
         case .spam: return inbox.canMove(.spam)
@@ -849,6 +892,7 @@ enum MailPanel: Identifiable {
                 let returned = value.thread
                 setLater(returned, nil)
                 value.settleReturned()
+                settled.insert(returned.id)
                 gatherEdits([value.thread])
                 if !value.message.unread { lastPush = returned; break }
             }
@@ -910,6 +954,7 @@ enum MailPanel: Identifiable {
             if !sent.isEmpty { startingOver = true }
             if startingOver {
                 lists = [:]
+                settled = []
                 if let main = folders.first(where: { $0.role == .inbox }) { lists[main.id] = UnreadFilter(keeping: sent) }
             }
             edits += 1
@@ -935,6 +980,7 @@ enum MailPanel: Identifiable {
             let warning = try await account.send(draft, calendar: calendar, calendarPassword: password)
             draft.state = .sent
             keep(draft)
+            if draft.wait != nil { saveWait(for: draft) }
             if let warning { problems.append(warning) }
             return true
         } catch {

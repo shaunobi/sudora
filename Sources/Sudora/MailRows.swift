@@ -9,6 +9,14 @@ enum MailDate {
         return value.formatted(year ? .dateTime.weekday().month().day() : .dateTime.weekday().month().day().year()) + ", " + time
     }
 
+    static func brief(_ value: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(value) { return value.formatted(date: .omitted, time: .shortened) }
+        if calendar.isDateInTomorrow(value) { return "tomorrow" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: .now), to: value).day ?? 7
+        return value.formatted(days < 7 ? .dateTime.weekday(.wide) : .dateTime.month(.abbreviated).day())
+    }
+
     static func label(_ value: Date, expanded: Bool = false) -> String {
         let time = value.formatted(date: .omitted, time: .shortened)
         if Calendar.current.isDateInToday(value) { return time }
@@ -114,16 +122,34 @@ struct QueuedMark: View {
 private struct LaterMark: View {
     let later: Later
 
+    private var text: String {
+        switch later {
+        case .pushed: "Pushed"
+        case .returned: "Returned"
+        case .waiting(let date): "Waiting until " + MailDate.brief(date)
+        case .unanswered: "No reply"
+        }
+    }
+
+    private var help: String {
+        switch later {
+        case .pushed: "Pushed to a later date."
+        case .returned: "Back from later. Press U when you’re done with it, or P to push it again."
+        case .waiting(let date): "Comes back if there’s no reply by \(MailDate.later(date)). Press P to change the date."
+        case .unanswered: "Nobody replied in time. Press U when you’re done with it, or P to wait again."
+        }
+    }
+
     var body: some View {
-        let returned = if case .returned = later { true } else { false }
-        Label(returned ? "Returned" : "Pushed", systemImage: returned ? "clock.arrow.circlepath" : "clock.fill")
+        let back = switch later { case .returned, .unanswered: true; default: false }
+        Label(text, systemImage: back ? "clock.arrow.circlepath" : "clock.fill")
             .labelStyle(.titleAndIcon)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(Color.ink)
             .padding(.horizontal, 6).frame(height: 17)
-            .background(returned ? Color.amber : Color.paleTurquoise, in: Capsule())
+            .background(back ? Color.amber : Color.paleTurquoise, in: Capsule())
             .fixedSize()
-            .help(returned ? "Back from later. Press U when you’re done with it, or P to push it again." : "Pushed to a later date.")
+            .help(help)
     }
 }
 
@@ -161,7 +187,6 @@ struct ThreadRow: View {
                     Text(latest.sent ? "Me" : latest.name)
                         .font(.system(size: 14, weight: .semibold))
                     Spacer(minLength: 1)
-                    if let later = thread.later { LaterMark(later: later) }
                     Indicators(messages: thread.messages, selected: selected, counting: true)
                     Text(MailDate.label(latest.date))
                         .font(.caption).foregroundStyle(detail).layoutPriority(1)
@@ -176,7 +201,13 @@ struct ThreadRow: View {
                             .padding(.horizontal, 5).background(detail.opacity(0.13), in: Capsule())
                     }
                 }
-                Text(latest.preview).font(.system(size: 13)).foregroundStyle(detail)
+                HStack(spacing: 6) {
+                    Text(latest.preview).font(.system(size: 13)).foregroundStyle(detail)
+                    if let later = thread.later {
+                        Spacer(minLength: 0)
+                        LaterMark(later: later)
+                    }
+                }
             }
             .lineLimit(1)
         }

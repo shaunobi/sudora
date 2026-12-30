@@ -48,15 +48,24 @@ enum Sender: Int {
         if header("list-unsubscribe") != nil || header("list-id") != nil
             || ["bulk", "list", "junk"].contains(header("precedence") ?? "")
             || mentionsUnsubscribing(content.text) || mentionsUnsubscribing(content.html ?? "") { return .newsletter }
-        if let automatic = header("auto-submitted"), automatic != "no" { return .machine }
-        if content.calendar?.contains("METHOD:REPLY") == true
-            || ["automatic reply:", "auto-reply:", "autoreply:", "out of office:"].contains(where: content.subject.lowercased().hasPrefix) { return .machine }
+        if isAutomatic(content, headers) || content.calendar?.contains("METHOD:REPLY") == true { return .machine }
         let name = address.lowercased().prefix { $0 != "@" }
         let words = Set(name.split { !$0.isLetter }.map(String.init))
         let machines: Set = ["alert", "alerts", "automated", "billing", "bounce", "bounces", "digest", "invoice", "invoices", "mailer",
                              "notification", "notifications", "notify", "postmaster", "receipt", "receipts", "system"]
         return name.filter(\.isLetter).contains("noreply") || name.filter(\.isLetter).contains("donotreply")
             || !words.isDisjoint(with: machines) ? .machine : .person
+    }
+
+    private static func isAutomatic(_ content: MessageContent, _ headers: [(name: String, value: String)]) -> Bool {
+        headers.contains { $0.name == "auto-submitted" && $0.value.lowercased() != "no" }
+            || ["automatic reply:", "auto-reply:", "autoreply:", "out of office:"].contains(where: content.subject.lowercased().hasPrefix)
+    }
+
+    static func isAutomaticReply(_ address: String, _ content: MessageContent, headers: [(name: String, value: String)] = []) -> Bool {
+        let failed = ["mailer-daemon@", "postmaster@", "microsoftexchange"].contains(where: address.lowercased().hasPrefix)
+            || headers.contains { $0.name == "content-type" && $0.value.lowercased().contains("delivery-status") }
+        return !failed && isAutomatic(content, headers)
     }
 
     private static func mentionsUnsubscribing(_ text: String) -> Bool {

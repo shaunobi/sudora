@@ -325,6 +325,7 @@ public actor MailAccount {
                                         html: content.html ?? "")
         }
         a.sender = Sender.classify(a.address, content, headers: headers)
+        a.automatic = !a.sent && Sender.isAutomaticReply(a.address, content, headers: headers)
         a.content = content
         return a
     }

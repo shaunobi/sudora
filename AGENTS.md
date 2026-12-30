@@ -24,6 +24,7 @@
 - Think in threads. Replies and forwards stay in the thread they came from. The main list is the inbox plus threads the user started, always by date. There is no title on it and no separate place for unsent mail.
 - Mail is sorted into inboxes automatically, with no manual labels. Unread comes first and is the only one limited to unread mail. Then come Sent, companies, Newsletters, Notifications and Other, which list all their mail. Tab and Shift+Tab move between Unread, Sent and those with unread mail. Sorting never changes mail on the server.
 - The Triage list is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved, except threads pushed to a later date.
+- P pushes a thread to a later date. When the latest message is the user’s own, sent or queued, P waits for a reply instead: the thread keeps its place in All and comes back on top of Unread if nobody replies in time. Automatic replies don’t count.
 - Changes, new messages and invitation replies reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.
 

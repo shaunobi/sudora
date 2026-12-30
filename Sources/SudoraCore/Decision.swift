@@ -2,7 +2,7 @@ import Foundation
 
 public struct Decision: Codable, Equatable, Identifiable, Sendable {
     public enum Action: String, Codable, Sendable {
-        case open, toggleRead, archive, delete, spam, notSpam, push, undo
+        case open, toggleRead, archive, delete, spam, notSpam, push, wait, undo
     }
 
     public struct Context: Codable, Equatable, Sendable {

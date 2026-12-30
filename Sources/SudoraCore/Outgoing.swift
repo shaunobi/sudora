@@ -28,6 +28,7 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     public var started = Date.now
     public var state: State?
     public var queuedAt: Date?
+    public var wait: Date?
     public var invitation: String?
     public var answer: Invitation.Answer?
 
@@ -121,6 +122,7 @@ public enum Outgoing {
         for address in recipients where !address.isValid {
             review.blocking.append("“\(address.email)” isn’t a valid address.")
         }
+        if let wait = draft.wait, wait <= .now { review.warnings.append("The date you chose to wait for a reply has passed, so this won’t come back.") }
         var total = 0
         for file in draft.files {
             guard let size = try? file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {

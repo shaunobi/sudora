@@ -197,7 +197,7 @@ struct InboxScreen: View {
             hint("U", "Read or unread")
             hint("E", "Archive")
             hint("D", "Delete")
-            hint("P", "Push to later")
+            hint("P", mail.waitsForReply ? "Wait for reply" : "Push to later")
             hint("R", "Reply")
             hint("$", "Save")
             hint("/", "Search")

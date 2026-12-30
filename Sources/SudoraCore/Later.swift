@@ -3,11 +3,26 @@ import Foundation
 public enum Later: Equatable, Sendable {
     case pushed(until: Date)
     case returned(Date)
+    case waiting(until: Date)
+    case unanswered(Date)
 
-    static func state(until: Date, newestThen: Date, newestReceived: Date, newest: Date, now: Date) -> Self? {
+    public var isWait: Bool {
+        switch self {
+        case .waiting, .unanswered: true
+        case .pushed, .returned: false
+        }
+    }
+
+    public var date: Date {
+        switch self {
+        case .pushed(let date), .returned(let date), .waiting(let date), .unanswered(let date): date
+        }
+    }
+
+    static func state(until: Date, newestThen: Date, newestReceived: Date, newest: Date, forReply: Bool = false, now: Date) -> Self? {
         if newestReceived > newestThen { return nil }
-        if until > now { return .pushed(until: until) }
-        return newest > until ? nil : .returned(until)
+        if until > now { return forReply ? .waiting(until: until) : .pushed(until: until) }
+        return newest > until ? nil : forReply ? .unanswered(until) : .returned(until)
     }
 
     public struct Suggestion: Sendable {

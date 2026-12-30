@@ -5,18 +5,28 @@ public struct MailThread: Identifiable, Equatable, Sendable {
     public let id: String
     public let subject: String
     public internal(set) var messages: [MailMessage]
-    public internal(set) var later: Later?
+    private(set) var saved: Later?
 
     public init(id: String, subject: String, messages: [MailMessage], later: Later? = nil) {
-        self.later = later
+        saved = later
         self.id = id
         self.subject = subject
         self.messages = messages.sorted(by: MailMessage.newer)
     }
 
+    public var later: Later? {
+        get { if let wait = messages.first?.wait, wait > .now { .waiting(until: wait) } else { saved } }
+        set { saved = newValue }
+    }
     public var queued: Bool { messages.contains(where: \.queued) }
     public var pushedUntil: Date? { if case .pushed(let date) = later { date } else { nil } }
-    public var returned: Date? { if case .returned(let date) = later { date } else { nil } }
+    public var waitingUntil: Date? { if case .waiting(let date) = later { date } else { nil } }
+    public var returned: Date? {
+        switch later {
+        case .returned(let date), .unanswered(let date): date
+        default: nil
+        }
+    }
     public var move: Move? { messages.lazy.compactMap(\.move).first }
 }
 
@@ -44,6 +54,7 @@ public struct MailMessage: Identifiable, Equatable, Sendable {
     public let unreadOnServer: Bool
     public internal(set) var flags: Flags
     public internal(set) var draft: Draft.State?
+    var wait: Date?
 
     public var isNew: Bool { flags.isNew }
     public var unread: Bool { flags.unread }

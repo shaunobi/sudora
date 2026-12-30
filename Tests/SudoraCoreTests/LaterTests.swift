@@ -50,6 +50,81 @@ final class LaterTests: XCTestCase {
         XCTAssertTrue(changes.isEmpty, "Nothing is saved to the server.")
     }
 
+    func testWaitEndsWithAReplyAndComesBackWithoutOne() async throws {
+        let database = try MailDatabase(directory: nil)
+        try await database.setFolders([("INBOX", "Inbox", .inbox), ("Sent", "Sent", .sent), ("Junk", "Junk", .junk)])
+        let folders = try await database.folders()
+        let (inbox, sent, junk) = (folders[0].id, folders[1].id, folders.first { $0.role == .junk }!.id)
+        try await database.insert([arrival(1, minutesAgo: 60)], into: inbox, freshSince: .distantPast)
+        try await database.insert([arrival(2, minutesAgo: 30, sent: true)], into: sent, freshSince: .distantPast)
+        let until = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 + 3600).rounded())
+        try await database.push(try await database.threads(in: folders[0])[0], until: until, forReply: true)
+        var now = try await state(database)
+        XCTAssertEqual(now, .waiting(until: until))
+
+        var away = arrival(3, minutesAgo: 20, unread: true)
+        away.automatic = true
+        var copy = arrival(2, minutesAgo: 10)
+        copy.uid = 4
+        try await database.insert([away, copy], into: inbox, freshSince: .distantPast)
+        try await database.insert([arrival(5, minutesAgo: 5)], into: junk, freshSince: .distantPast)
+        now = try await state(database)
+        XCTAssertEqual(now, .waiting(until: until), "Out-of-office replies, copies of your own message and junk aren’t replies.")
+        now = try await state(database, now: until)
+        XCTAssertEqual(now, .unanswered(until))
+
+        try await database.insert([arrival(6, minutesAgo: 1)], into: inbox, freshSince: .distantPast)
+        now = try await state(database, now: until)
+        XCTAssertNil(now, "A reply ends the wait.")
+    }
+
+    func testWaitSetWhileQueuedStartsWhenSent() async throws {
+        let database = try MailDatabase(directory: nil)
+        try await database.setFolders([("INBOX", "Inbox", .inbox), ("Sent", "Sent", .sent)])
+        let folders = try await database.folders()
+        let own = Address(name: "Robin", email: "robin@studio.example")
+        let until = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 + 3600).rounded())
+        var draft = Draft()
+        (draft.subject, draft.state, draft.queuedAt, draft.wait) = ("Plan", .waiting, .now, until)
+        XCTAssertEqual([MailThread]().adding([draft], own: own, startingThreads: true)[0].later, .waiting(until: until))
+        draft.wait = .now.addingTimeInterval(-60)
+        XCTAssertNil([MailThread]().adding([draft], own: own, startingThreads: true)[0].later)
+        XCTAssertTrue(Outgoing.review(draft, newestReply: nil).warnings.contains { $0.contains("has passed") })
+
+        try await database.wait(forReplyTo: "m2", answering: "m1", until: until)
+        try await database.insert([arrival(2, minutesAgo: 0, sent: true, thread: "new")], into: folders[1].id, freshSince: .distantPast)
+        var found = try await database.sentThreads(besides: [])
+        XCTAssertEqual(found.map(\.later), [.waiting(until: until)], "The mark is there as soon as the sent copy is.")
+        found = try await database.sentThreads(besides: [], now: until)
+        XCTAssertEqual(found.map(\.returned), [until])
+        try await database.wait(forReplyTo: "m2", answering: nil, until: nil)
+        found = try await database.sentThreads(besides: [])
+        XCTAssertEqual(found.map(\.later), [nil])
+    }
+
+    func testArchivingEndsOnlyAWaitThatIsOver() async throws {
+        for (move, due, kept) in [(Move.archive, false, true), (.archive, true, false), (.delete, false, false)] {
+            let database = try MailDatabase(directory: nil)
+            try await database.setFolders([("INBOX", "Inbox", .inbox), ("Sent", "Sent", .sent)])
+            let folders = try await database.folders()
+            try await database.insert([arrival(1, minutesAgo: 60)], into: folders[0].id, freshSince: .distantPast)
+            try await database.insert([arrival(2, minutesAgo: 30, sent: true)], into: folders[1].id, freshSince: .distantPast)
+            let thread = try await database.threads(in: folders[0])[0]
+            try await database.push(thread, until: .now.addingTimeInterval(due ? -60 : 3600), forReply: true)
+            let change = QueuedChange(folder: folders[0].id, key: "m1", subject: "", name: "", address: "", unread: nil, move: move)
+            try await database.applied(change)
+            let left = try await database.sentThreads(besides: [])
+            XCTAssertEqual(left[0].later != nil, kept, "\(move) \(due)")
+        }
+    }
+
+    func testAutomaticRepliesAreToldFromFailedDelivery() {
+        let auto = [(name: "auto-submitted", value: "auto-replied")]
+        XCTAssertTrue(Sender.isAutomaticReply("elena@atlas.example", MessageContent(), headers: auto))
+        XCTAssertFalse(Sender.isAutomaticReply("mailer-daemon@atlas.example", MessageContent(), headers: auto))
+        XCTAssertFalse(Sender.isAutomaticReply("billing@atlas.example", MessageContent()))
+    }
+
     func testReturnedThreadIsOnTopAndInTriageUntilSettled() throws {
         var rows = try SampleMail().threads
         let read = try XCTUnwrap(rows.lastIndex { !$0.messages.contains(where: \.unread) })

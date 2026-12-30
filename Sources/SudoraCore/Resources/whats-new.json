@@ -3,6 +3,10 @@
     "date": "2026-12-30",
     "notes": [
       {
+        "title": "Wait for a reply",
+        "text": "Press P when the latest message in a thread is yours, sent or queued, and pick when you want to hear back by. If nobody replies in time, the thread comes back on top of Unread, marked No reply. Out-of-office replies don’t count."
+      },
+      {
         "title": "Calendar",
         "text": "See your events by day, week or month, or as a list. Create events, invite people and answer invitations. Press ⌘2 to open the calendar and ⌘1 to return to mail. It works with ownCloud, Nextcloud and other CalDAV servers."
       },
@@ -12,7 +16,7 @@
       },
       {
         "title": "Push to later",
-        "text": "Press P to set a thread aside until a time you pick or type, such as “fri 2pm”. It comes back on top at that time, or earlier if someone replies. ⇧P lists the threads you pushed."
+        "text": "Press P to set a thread aside until a time you pick or type, such as “fri 2pm”. It comes back on top at that time, or earlier if someone replies. ⇧P lists pushed threads and those waiting for a reply."
       },
       {
         "title": "One thread at a time",
