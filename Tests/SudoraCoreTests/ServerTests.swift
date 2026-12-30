@@ -226,6 +226,60 @@ final class ServerTests: XCTestCase {
         await watching.value
     }
 
+    func testWinmailFilesAreUnpackedInNewAndSavedMail() async throws {
+        let server = try PracticeServer()
+        let (account, database, reports) = try account(server)
+        func post(_ id: String, _ data: [UInt8]) async throws {
+            try await server.mail(id, "Plans", extra: "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n", body: """
+            --b
+            Content-Type: text/plain; charset=utf-8
+
+            Hello zebra.
+            --b
+            Content-Type: application/ms-tnef; name="winmail.dat"
+            Content-Disposition: attachment; filename="winmail.dat"
+            Content-Transfer-Encoding: base64
+
+            \(Data(data).base64EncodedString())
+            --b--
+            """)
+        }
+        try await post("good@x", PackedMail.sample)
+        try await post("bad@x", [1, 2, 3])
+        await account.refresh()
+        func read(_ id: String) async throws -> (MailMessage, MessageContent) {
+            let threads = try await inbox(database)
+            let message = try XCTUnwrap(threads.flatMap(\.messages).first { $0.id == MailMessage.key(id) })
+            let content = try await database.content(message.id, folder: message.folder)
+            return (message, try XCTUnwrap(content))
+        }
+        let (message, content) = try await read("good@x")
+        XCTAssertEqual(content.text, "Hello zebra.")
+        XCTAssertTrue(content.html?.contains("Café") == true)
+        XCTAssertEqual(content.attachments.map(\.name), ["Größe 2027.xlsx"])
+        XCTAssertEqual(content.pictures.map(\.name), ["pic.png"])
+        XCTAssertEqual(Set(content.parts.map(\.id)).count, 2)
+        for (part, bytes) in zip(content.parts, [Data("numbers".utf8), Data([1, 2, 3])]) {
+            let data = try await account.data(for: part, of: message)
+            XCTAssertEqual(data, bytes)
+        }
+        let (_, damaged) = try await read("bad@x")
+        XCTAssertEqual(damaged.attachments.map(\.name), ["winmail.dat"])
+
+        var old = Arrival()
+        old.uid = try await database.location(message.id, folder: message.folder)[0]
+        old.content.parts = damaged.parts
+        try await database.update([old], in: message.folder)
+        try await database.set("winmail", 0)
+        await account.refresh()
+        let (again, unpacked) = try await read("good@x")
+        XCTAssertEqual(again, message)
+        XCTAssertEqual(unpacked, content)
+        let found = try await database.search("zebra")
+        XCTAssertEqual(found.flatMap(\.messages).count, 2)
+        XCTAssertEqual(reports.failures, [])
+    }
+
     func testWrongPasswordIsExplainedWithoutRepeatingIt() async throws {
         let server = try PracticeServer()
         do {

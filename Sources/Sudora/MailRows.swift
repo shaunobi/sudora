@@ -342,8 +342,7 @@ struct MessageRow: View {
                         Label(part.name, systemImage: "paperclip").lineLimit(1)
                     }
                     .help("Open \(part.name)")
-                    let bytes = part.encoding.lowercased() == "base64" ? part.size / 4 * 3 : part.size
-                    Text(Int64(bytes).formatted(.byteCount(style: .file)))
+                    Text(Int64(part.bytes).formatted(.byteCount(style: .file)))
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Save to Downloads") { mail.open(part, of: message, saving: true) }
                         .buttonStyle(.link)

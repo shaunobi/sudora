@@ -182,11 +182,8 @@ public actor MailDatabase {
                 """, folder, a.uid, a.key, thread, a.content.subject, a.name, a.address, a.date.timeIntervalSince1970,
                     a.sent, a.unread, a.deleted, a.preview, !a.content.attachments.isEmpty, a.guess.map(encoder.encode))
                 let id = db.lastID
-                try db.run("INSERT OR REPLACE INTO contents VALUES(?,?)", id, encoder.encode(a.content))
+                try save(a, as: id)
                 try sort(id, a.address, a.content, a.sender)
-                let people = ([Address(name: a.name, email: a.address)] + a.content.to + a.content.cc)
-                try db.run("INSERT OR REPLACE INTO search(rowid, subject, people, body) VALUES(?,?,?,?)",
-                           id, a.content.subject, people.map(\.full).joined(separator: " "), a.content.text)
                 if !a.sent, a.unread, a.date >= freshSince {
                     try db.run("INSERT OR IGNORE INTO local(key, new) VALUES(?,1)", a.key)
                 }
@@ -198,6 +195,31 @@ public actor MailDatabase {
                 }
             }
         }
+    }
+
+    func packed() throws -> [Int64: [UInt32]] {
+        let rows = try db.rows("""
+        SELECT m.folder, m.uid, c.value FROM contents c JOIN messages m ON m.id=c.id
+        WHERE CAST(c.value AS TEXT) LIKE '%ms-tnef%' OR CAST(c.value AS TEXT) LIKE '%win%.dat%'
+        """) { try ($0.int(0), UInt32($0.int(1)), JSONDecoder().decode(MessageContent.self, from: $0.data(2))) }
+        return Dictionary(grouping: rows.filter { $0.2.parts.contains(where: \.isWinmail) }, by: \.0).mapValues { $0.map(\.1) }
+    }
+
+    func update(_ arrivals: [Arrival], in folder: Int64) throws {
+        try db.transaction {
+            for a in arrivals {
+                guard let id = try db.rows("SELECT id FROM messages WHERE folder=? AND uid=?", folder, a.uid, map: { $0.int(0) }).first else { continue }
+                try db.run("UPDATE messages SET preview=?, attachments=? WHERE id=?", a.preview, !a.content.attachments.isEmpty, id)
+                try save(a, as: id)
+            }
+        }
+    }
+
+    private func save(_ a: Arrival, as id: Int64) throws {
+        try db.run("INSERT OR REPLACE INTO contents VALUES(?,?)", id, JSONEncoder().encode(a.content))
+        let people = [Address(name: a.name, email: a.address)] + a.content.to + a.content.cc
+        try db.run("INSERT OR REPLACE INTO search(rowid, subject, people, body) VALUES(?,?,?,?)",
+                   id, a.content.subject, people.map(\.full).joined(separator: " "), a.content.text)
     }
 
     private func sort(_ id: Int64, _ address: String, _ content: MessageContent, _ sender: Sender) throws {

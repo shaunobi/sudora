@@ -200,6 +200,21 @@ public enum Outgoing {
                        data: head + body, copy: blind + head + body)
     }
 
+    static func saved(from: Address, to: String, cc: String, subject: String, date: Date?, text: String, html: String?,
+                      files: [Winmail.File]) -> Data {
+        var headers = ["Subject: " + encode(clean(subject)), "MIME-Version: 1.0"]
+        if !from.label.isEmpty { headers.append("From: " + encode([from])) }
+        if !to.isEmpty { headers.append("To: " + encode(clean(to))) }
+        if !cc.isEmpty { headers.append("Cc: " + encode(clean(cc))) }
+        if let date { headers.append("Date: " + MailText.formatter("EEE, d MMM yyyy HH:mm:ss Z").string(from: date)) }
+        let body = html.map { Self.text("text/html", $0) } ?? Self.text("text/plain", text)
+        let pieces = files.map { file in
+            encoded(Piece(type: file.type, headers: (file.contentID.map { ["Content-ID: <\($0)>"] } ?? [])
+                + ["Content-Disposition: attachment; " + parameter("filename", file.name)], data: file.data))
+        }
+        return Data((headers.joined(separator: "\r\n") + "\r\n").utf8) + multipart("mixed", [body] + pieces)
+    }
+
     private static func text(_ type: String, _ content: String) -> Data {
         Data("Content-Type: \(type); charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n\(quotedPrintable(content))\r\n".utf8)
     }

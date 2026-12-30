@@ -66,6 +66,7 @@ public actor MailAccount {
     private var client: IMAPClient?
     private var tail: Task<Void, Never>?
     private var watcher: IMAPClient?
+    private var unpacked: (message: String, section: String, files: [Winmail.File])?
     private var refreshing = false
     private var refreshAgain = false
 
@@ -147,6 +148,7 @@ public actor MailAccount {
                 try await db.setFolders(Self.roles(found))
                 let folders = try await db.folders()
                 for folder in folders { try await sync(folder) }
+                try await unpackSavedMail(folders)
                 report(.idle)
             } catch {
                 report(.failed(error.localizedDescription))
@@ -219,6 +221,24 @@ public actor MailAccount {
         try await db.finish(folder.id, signature: status.signature)
     }
 
+    private func unpackSavedMail(_ folders: [MailFolder]) async throws {
+        guard try await db.value("winmail", as: Int.self) != 1 else { return }
+        let saved = try await db.packed()
+        for folder in folders {
+            guard let uids = saved[folder.id] else { continue }
+            for start in stride(from: 0, to: uids.count, by: 50) {
+                let batch = Array(uids[start..<min(start + 50, uids.count)])
+                let own = settings.email
+                try await db.update(exclusive { client in
+                    try await client.select(folder.path)
+                    return try await Self.download(batch, from: client, own: own, role: folder.role)
+                }, in: folder.id)
+                report(.changed)
+            }
+        }
+        try await db.set("winmail", 1)
+    }
+
     private static func download(_ uids: [UInt32], from client: IMAPClient, own: String, role: MailFolder.Role) async throws -> [Arrival] {
         let heads = try await client.fetch(IMAPClient.set(uids), "FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER]")
             .filter { $0.sections["HEADER"] != nil }
@@ -232,6 +252,12 @@ public actor MailAccount {
             let items = sections.map { "BODY.PEEK[\($0)]<0.1000000>" }.joined(separator: " ")
             for item in try await client.fetch(IMAPClient.set(uids), items) {
                 bodies[item.uid, default: [:]].merge(item.sections) { $1 }
+            }
+        }
+        for head in heads {
+            for part in head.structure?.parts ?? [] where part.isWinmail && part.bytes <= Winmail.largest {
+                let found = try await client.fetch("\(head.uid)", "BODY.PEEK[\(part.section)]").first { $0.uid == head.uid }
+                bodies[head.uid, default: [:]][part.section] = found?.sections[part.section]
             }
         }
         return heads.map { arrival($0, bodies[$0.uid] ?? [:], own: own, role: role) }
@@ -276,6 +302,17 @@ public actor MailAccount {
             default: plain.append(text)
             }
         }
+        for part in content.parts where part.isWinmail {
+            guard let data = bodies[part.section], let mail = Winmail(MailText.decode(data, transfer: part.encoding)),
+                  let place = content.parts.firstIndex(of: part) else { continue }
+            if rich.isEmpty, let html = mail.html { rich.append(html) }
+            if plain.isEmpty, !mail.text.isEmpty { plain.append(mail.text) }
+            let files = mail.files.enumerated().map { i, file in
+                MessagePart(section: part.section, name: file.name, type: file.type, encoding: part.encoding, size: file.data.count,
+                            contentID: file.contentID, inline: false, inner: i)
+            }
+            content.parts.replaceSubrange(place...place, with: mail.complete ? files : files + [part])
+        }
         if !rich.isEmpty { content.html = rich.joined(separator: "<hr>") }
         content.text = plain.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if content.text.isEmpty, let html = content.html { content.text = HTMLText.plain(html) }
@@ -293,6 +330,18 @@ public actor MailAccount {
     }
 
     public func data(for part: MessagePart, of message: MailMessage) async throws -> Data {
+        guard let inner = part.inner else { return try await download(part, of: message) }
+        if unpacked?.message != message.id || unpacked?.section != part.section {
+            unpacked = (message.id, part.section, Winmail(try await download(part, of: message))?.files ?? [])
+        }
+        guard let files = unpacked?.files, files.indices.contains(inner), files[inner].name == part.name else {
+            unpacked = nil
+            throw MailError.missing("The attachment couldn’t be read.")
+        }
+        return files[inner].data
+    }
+
+    private func download(_ part: MessagePart, of message: MailMessage) async throws -> Data {
         guard let folder = try await db.folders().first(where: { $0.id == message.folder }),
               let uid = try await db.location(message.id, folder: message.folder).first else {
             throw MailError.missing("This message is no longer in its folder.")

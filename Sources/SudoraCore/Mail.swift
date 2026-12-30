@@ -120,7 +120,12 @@ public struct MessagePart: Codable, Hashable, Identifiable, Sendable {
     public let size: Int
     public let contentID: String?
     public let inline: Bool
-    public var id: String { section }
+    var inner: Int?
+    public var id: String { inner.map { "\(section)/\($0)" } ?? section }
+    public var bytes: Int { inner == nil && encoding.lowercased() == "base64" ? size / 4 * 3 : size }
+    var isWinmail: Bool {
+        inner == nil && (type.hasSuffix("ms-tnef") || ["winmail.dat", "win.dat"].contains(name.lowercased()))
+    }
 }
 
 public struct MessageContent: Codable, Equatable, Sendable {
