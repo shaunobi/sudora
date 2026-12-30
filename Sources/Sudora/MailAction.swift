@@ -23,7 +23,7 @@ enum MailAction: CaseIterable {
     case listDown, listUp, listPageDown, listPageUp
     case toggleRead, push, pushed, archive, delete, spam, undo, save
     case compose, edit, reply, replyAll, forwardMail
-    case images, openAttachment, accept, decline, sender
+    case images, senderImages, quote, openAttachment, accept, decline, sender
     case search, folders, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
 
     enum Group: String, CaseIterable {
@@ -79,6 +79,8 @@ enum MailAction: CaseIterable {
         case .spam: Spec(.message, "Mark thread as spam or not spam", MailKey("!"))
         case .undo: Spec(.message, "Undo last change", MailKey("Z", command: true))
         case .images: Spec(.message, "Load images in this message", MailKey("V"))
+        case .senderImages: Spec(.message, "Always load images from this sender, or stop", MailKey("V", shift: true))
+        case .quote: Spec(.reader, "Show or hide quoted text", MailKey("."))
         case .openAttachment: Spec(.message, "Open first attachment", MailKey("O"))
         case .accept: Spec(.message, "Accept invitation or take it back")
         case .decline: Spec(.message, "Decline invitation or take it back")

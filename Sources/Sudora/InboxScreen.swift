@@ -168,7 +168,7 @@ struct InboxScreen: View {
             VStack(spacing: 0) {
                 let editor = mail.editor
                 ForEach(inbox.thread.messages.filter { editor == nil || $0.id != inbox.message.id }) { message in
-                    let focused = message.id == (editor?.replyingTo ?? inbox.message.id)
+                    let focused = message.id == mail.current?.id
                     MessageRow(message: message, focused: focused, mail: mail)
                         .background {
                             if focused { ScrollProbe(handle: mail.reader, messageID: message.id) }
@@ -176,6 +176,7 @@ struct InboxScreen: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            .coordinateSpace(.named(MessageRow.space))
         }
         .scrollIndicators(.never)
     }

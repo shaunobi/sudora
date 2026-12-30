@@ -25,6 +25,11 @@ enum MailPanel: Identifiable {
 }
 
 @MainActor final class MailStore: ObservableObject {
+    struct ListReveal: Equatable {
+        var count = 0
+        var gliding = false
+    }
+
     enum Phase { case opening, setup, sample, ready }
 
     enum Question: Identifiable {
@@ -49,14 +54,17 @@ enum MailPanel: Identifiable {
     @Published private var lastPush: MailThread?
     @Published private(set) var contents: [String: MessageContent] = [:]
     @Published private(set) var inline: [String: [String: String]] = [:]
-    @Published private(set) var imagesAllowed: Set<String> = []
+    @Published private(set) var readings: [String: Reading] = [:]
+    @Published private(set) var quotesShown: Set<String> = []
+    @Published private var imagesAllowed: Set<String> = []
+    @Published private var imageSenders: Set<String> = []
     @Published private(set) var status = ""
     @Published private var changed = 0
     @Published private(set) var busy = false
     @Published private(set) var navigation = UserDefaults.standard.string(forKey: navigationKey)
         .flatMap(Inbox.Navigation.init(rawValue:)) ?? .triage
     @Published private(set) var arrived: [String: String] = [:]
-    @Published private(set) var revealList = 0
+    @Published private(set) var listReveal = ListReveal()
     @Published private(set) var calendar: CalendarSettings?
     @Published var panel: MailPanel?
     @Published var question: Question?
@@ -74,7 +82,7 @@ enum MailPanel: Identifiable {
     private var typing: Draft?
     private var saving: Task<Void, Never>?
     private var arriving: String?
-    private var cameFrom: String?
+    private var cameFrom: (message: String, inbox: MailInbox)?
     private var revealing = false
     private var skimming = false
     private var loading: Task<Void, Never>?
@@ -139,6 +147,7 @@ enum MailPanel: Identifiable {
                 problem = "Sudora closed while sending “\(draft.subject)”, so it may have been sent. Check your Sent folder before sending it again."
             }
             calendar = try await database.value("calendar")
+            imageSenders = try await database.value("imageSenders") ?? []
             guard let settings: AccountSettings = try await database.value("account") else {
                 phase = .setup
                 return
@@ -224,6 +233,7 @@ enum MailPanel: Identifiable {
             try? FileManager.default.removeItem(at: Self.attachments)
             (settings, calendar, inbox, folder, folders, drafts) = (nil, nil, nil, nil, [], [])
             (contents, changed, status) = ([:], 0, "")
+            (imageSenders, imagesAllowed) = ([], [])
             (sorting, open, visited, everything, positions) = (Sorting(), .all, [:], [], [:])
             NSApp.dockTile.badgeLabel = nil
             phase = .setup
@@ -429,7 +439,7 @@ enum MailPanel: Identifiable {
         count()
         loadContents()
         if let value { reader.reveal(value.message.id, at: .top) }
-        revealList += 1
+        showSelection(gliding: false)
         leaveEditorIfMoved()
         if reloading { reloadAgain = true }
     }
@@ -446,17 +456,18 @@ enum MailPanel: Identifiable {
             next = Inbox(threads: rows, navigation: searching ? .readThrough : mode, atOldestUnread: !searching && open != .sent,
                          unreadOnly: unreadOnly)
             if let next { reader.reveal(next.message.id, at: .top) }
-            revealList += 1
+            showSelection(gliding: false)
         } else if next!.message.id != inbox!.message.id {
             reader.reveal(next!.message.id, at: .top)
+            showSelection(gliding: true)
         }
         if let id = arriving {
             arriving = nil
             next?.selectMessage(id)
             reader.reveal(id, at: .top)
-            revealList += 1
+            showSelection(gliding: true)
         }
-        if revealing { revealList += 1 }
+        if revealing { showSelection(gliding: false) }
         revealing = false
         if next?.thread.id != inbox?.thread.id, phase == .ready { contents = [:] }
         inbox = next
@@ -464,6 +475,8 @@ enum MailPanel: Identifiable {
         loadContents()
         if next == nil { showBadge() }
     }
+
+    private func showSelection(gliding: Bool) { listReveal = ListReveal(count: listReveal.count + 1, gliding: gliding) }
 
     private func showBadge() {
         guard phase == .ready, isMainList else { return }
@@ -515,8 +528,8 @@ enum MailPanel: Identifiable {
         let thread = inbox.thread
         addDraftContents()
         let missing = thread.messages.contains { $0.draft == nil && contents[$0.id] == nil }
-        guard missing else { loadInline(); return }
-        if inbox.message.draft == nil { reader.hold(inbox.message.id) }
+        guard missing else { return }
+        if inbox.message.draft == nil, contents[inbox.message.id] == nil { reader.hold(inbox.message.id) }
         loading?.cancel()
         loading = Task { [skimming] in
             if skimming { try? await Task.sleep(for: .milliseconds(150)) }
@@ -524,21 +537,27 @@ enum MailPanel: Identifiable {
             do {
                 let loaded = try await database.contents(thread)
                 guard self.inbox?.thread.id == thread.id else { return }
-                contents = loaded
+                let ready = await Reading.prepare(thread, loaded)
+                guard self.inbox?.thread.id == thread.id else { return }
+                (contents, readings) = (loaded, ready)
                 addDraftContents()
-                loadInline()
             } catch { problem = error.localizedDescription }
         }
     }
 
     private func addDraftContents() {
-        guard let inbox, inbox.thread.messages.contains(where: { $0.draft != nil }) else { return }
+        guard let inbox, phase == .sample || inbox.thread.messages.contains(where: { $0.draft != nil }) else { return }
         for draft in drafts {
             let key = draft.key(own: own.email)
             if inbox.thread.messages.contains(where: { $0.id == key && $0.draft != nil }) {
                 contents[key] = draft.content
                 loadPictures(draft, key)
             }
+        }
+        let (thread, known) = (inbox.thread, contents)
+        Task {
+            let ready = await Reading.prepare(thread, known)
+            if self.inbox?.thread.id == thread.id { readings = ready }
         }
     }
 
@@ -558,8 +577,8 @@ enum MailPanel: Identifiable {
         }) { first, _ in first }
     }
 
-    private func loadInline() {
-        guard let message = inbox?.message, message.draft == nil, let account, inline[message.id] == nil,
+    func loadInline(_ message: MailMessage) {
+        guard message.draft == nil, let account, inline[message.id] == nil,
               let content = contents[message.id] else { return }
         let parts = content.pictures
         guard !parts.isEmpty else { return }
@@ -645,12 +664,52 @@ enum MailPanel: Identifiable {
         case .newer: return inbox.thread.messages.first?.id != inbox.message.id
         case .returnToAnchor: return inbox.contextAnchorID != nil || searching
         case .undo: return inbox.canUndo
-        case .images: return content?.html.map(HTMLText.hasRemoteImages) == true && !imagesAllowed.contains(inbox.message.id)
+        case .images: return readings[inbox.message.id]?.remoteImages == true && !showsImages(inbox.message.id)
+        case .senderImages: return readings[inbox.message.id]?.remoteImages == true && inbox.message.draft == nil && folder?.role != .junk
+        case .quote: return readings[inbox.message.id]?.quoted != nil
         case .openAttachment: return content?.attachments.isEmpty == false && account != nil
         case .accept, .decline: return invitation(inbox.message.id)?.isRequest == true && account != nil && !busy
         case .reply, .replyAll, .forwardMail: return content != nil
         default: return true
         }
+    }
+
+    func showsImages(_ id: String) -> Bool {
+        imagesAllowed.contains(id) || folder?.role != .junk && inbox?.thread.messages.first { $0.id == id }.map(alwaysShowsImages) == true
+    }
+
+    func alwaysShowsImages(_ message: MailMessage) -> Bool { imageSenders.contains(message.address.lowercased()) }
+
+    func showImages(_ message: MailMessage) { imagesAllowed.insert(message.id) }
+
+    func alwaysShowImages(_ message: MailMessage) {
+        let sender = message.address.lowercased()
+        if imageSenders.remove(sender) == nil { imageSenders.insert(sender) } else { imagesAllowed.remove(message.id) }
+        let senders = imageSenders
+        guard phase == .ready else { return }
+        pending = Task { [pending] in
+            await pending?.value
+            do { try await database?.set("imageSenders", senders) } catch { problem = "The sender couldn’t be saved. " + error.localizedDescription }
+        }
+    }
+
+    func toggleQuote(_ id: String) {
+        if quotesShown.remove(id) == nil { quotesShown.insert(id) }
+        if contents[id]?.html == nil { pictures.forget(id) }
+    }
+
+    func summary(_ id: String) -> String? {
+        contents[id].map { readings[id]?.summary(of: $0, open: quotesShown.contains(id)) ?? $0.text }
+    }
+
+    var current: MailMessage? {
+        let answered = editor?.replyingTo
+        return inbox?.thread.messages.first { $0.id == answered } ?? inbox?.message
+    }
+
+    func clicked(_ id: String) {
+        guard editor == nil, var value = inbox, value.message.id != id, value.browseMessage(id) else { return }
+        update(value, scrolling: false)
     }
 
     func invitation(_ id: String) -> Invitation? { contents[id]?.calendar.flatMap(Invitation.init) }
@@ -685,7 +744,7 @@ enum MailPanel: Identifiable {
         DispatchQueue.main.async(execute: act)
     }
 
-    private func update(_ value: Inbox, atBottom: Bool = false, reveal: Bool = false) {
+    private func update(_ value: Inbox, atBottom: Bool = false, reveal: Bool = false, scrolling: Bool = true) {
         var next = value
         commit(&next)
         let previous = inbox
@@ -694,14 +753,14 @@ enum MailPanel: Identifiable {
         if previousAnchor == nil, next.contextAnchorID != nil { anchor = (reader.offset, list.offset) }
         inbox = next
         if phase == .ready, previous?.thread.id != next.thread.id { contents = [:] }
-        if previous?.message.id != next.message.id, contents[next.message.id]?.html != nil { reader.hold(next.message.id) }
+        if previous?.message.id != next.message.id, contents[next.message.id]?.html != nil, reader.heights[next.message.id] == nil { reader.hold(next.message.id) }
         loadContents()
         if let point = anchor, previousAnchor == next.message.id, next.contextAnchorID == nil {
             reader.reveal(next.message.id, at: .saved(point.reader))
             list.scroll(to: point.list)
-        } else if reveal || previous?.message.id != next.message.id {
+        } else if scrolling, reveal || previous?.message.id != next.message.id {
             reader.reveal(next.message.id, at: atBottom ? .bottom : .top, beside: neighbor)
-            if reveal || previous?.thread.id != next.thread.id { revealList += 1 }
+            if reveal || previous?.thread.id != next.thread.id { showSelection(gliding: true) }
         }
         if next.contextAnchorID == nil { anchor = nil }
         leaveEditorIfMoved()
@@ -752,7 +811,9 @@ enum MailPanel: Identifiable {
         case .jumpDown: value.page(.backward)
         case .jumpUp: value.page(.forward)
         case .sender: panel = .evidence; return
-        case .images: imagesAllowed.insert(value.message.id); return
+        case .images: showImages(value.message); return
+        case .senderImages: alwaysShowImages(value.message); return
+        case .quote: toggleQuote(value.message.id); return
         case .openAttachment:
             if let part = contents[value.message.id]?.attachments.first { open(part, of: value.message) }
             return
@@ -952,7 +1013,7 @@ enum MailPanel: Identifiable {
             draft.state = .writing
             keep(draft)
         } else if drafts.first(where: { $0.id == draft.id }) != draft { keep(draft) }
-        if let message = inbox?.message, message.draft == nil { cameFrom = message.id }
+        if editing == nil, let inbox { cameFrom = (inbox.message.id, open) }
         let key = draft.key(own: own.email)
         if inline[key]?.count != draft.pictures.count { inline[key] = Self.read(draft.pictures) }
         if draft.answer == nil { editing = draft.id }
@@ -1006,7 +1067,16 @@ enum MailPanel: Identifiable {
     func remove(_ draft: Draft) {
         if editing == draft.id { (editing, typing) = (nil, nil) }
         discard(draft.id)
-        placeDrafts(focus: draft.replyingTo ?? cameFrom)
+        goBack(from: draft)
+    }
+
+    private func goBack(from draft: Draft) {
+        let key = draft.key(own: own.email)
+        guard let cameFrom, cameFrom.message != key || drafts.contains(where: { $0.id == draft.id }) else {
+            return placeDrafts(focus: draft.replyingTo)
+        }
+        if sorted, inboxes.contains(cameFrom.inbox) { open = cameFrom.inbox }
+        placeDrafts(focus: cameFrom.message)
     }
 
     func queue(_ draft: Draft) async -> [String] {
@@ -1020,7 +1090,12 @@ enum MailPanel: Identifiable {
         typing = nil
         keep(draft)
         editing = nil
-        placeDrafts(focus: draft.key(own: own.email))
+        if let original = draft.replyingTo, var value = inbox {
+            value.markRead(original)
+            commit(&value)
+            inbox = value
+        }
+        goBack(from: draft)
         return []
     }
 
@@ -1148,7 +1223,7 @@ enum MailPanel: Identifiable {
 
     func check(_ draft: Draft) async -> Outgoing.Review {
         var newest: Date?
-        if let key = draft.replyingTo { newest = (try? await database?.newest(inThreadOf: key)) ?? nil }
+        if draft.forwards != true, let key = draft.replyingTo { newest = (try? await database?.newest(inThreadOf: key)) ?? nil }
         return Outgoing.review(draft, newestReply: newest)
     }
 

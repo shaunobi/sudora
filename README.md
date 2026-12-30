@@ -37,27 +37,29 @@ Every push to `main` that changes more than documents is tested, signed, checked
 
 ## Reading and changing mail
 
-The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. The unread number above the list is also on the Dock icon. In other folders, press ⌥T to list only unread threads.
+The main list holds your conversations: the inbox, plus threads you started that nobody has answered yet. The thread with the newest message or unsent draft is on top. **Triage** shows only the threads that are unread when Sudora opens and starts on the bottom one. K works up the list, going through each thread’s unread messages and drafts from oldest to newest before it moves to the next thread, and J goes back down. The open thread keeps its place in the list until you leave it, even when something new arrives in it. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. The unread number above the list is also on the Dock icon. In other folders, press ⌥T to list only unread threads.
 
 Sudora sorts the main list into inboxes by itself. **Unread** comes first and is the only one limited to unread mail. It’s the Triage list, and **All** takes its place while you read through. **Sent** holds every thread you’ve written in, including those no longer in the inbox. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. These list all their mail in the inbox, read and unread, with the number unread. Tab stops at Unread, Sent and the inboxes that have a thread in the unread list. Click any other, or press G and type its name. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
 
 Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 
-Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read.
+Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read. In the list, the dot shows the number of unread messages when there are two or more, and a plus sign above 9. Queueing a reply or forward also marks the message you answered or forwarded read.
 
 Press P to push a thread to a later date. Pick a time or type one, such as “fri 2pm”, “3 days” or “jan 5”. The thread leaves the list right away and comes back on top, marked Returned, at that time, or earlier if someone replies. U takes the mark off. Dates without a time mean 8 AM. Pushed threads stay in the inbox on the server, so other Macs and mail apps still show them.
 
-The map on the right shows the whole thread, with the part on screen highlighted. Click or drag it to move.
+Every message in a thread is shown in full. Text quoted from an earlier message in the thread is folded behind “•••”, unless someone changed it or wrote between its lines. Click “•••” or press . to show or hide it. The outlined message is the current one. Reply, forward and the other keys act on it, and clicking a message makes it current.
+
+The map on the right shows the whole thread as you see it, with the current message outlined and the part on screen shaded. Click a message to go to it, or drag to scroll.
 
 The mail server tells Sudora about new inbox mail right away if it supports IMAP IDLE. Sudora also checks every minute.
 
 Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
 
-Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. ⌘V or dragging puts pictures and screenshots in the text at full quality. Every message also carries a plain text version. ↩ reopens a thread’s unsent draft from any of its messages. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
+Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. ⌘V or dragging puts pictures and screenshots in the text at full quality. Every message also carries a plain text version. A reply or forward stays in the thread it came from. ↩ reopens a thread’s unsent draft from any of its messages. ⌘↩ puts a message in line to send and returns you to the message you were on, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
 
 | Keys | Action |
 | --- | --- |
-| K / J | Next message up / previous message down. Shift jumps a thread. Hold to keep moving. |
+| K / J | Next unread message or draft, up the list / back down. Shift jumps a thread. Hold to keep moving. |
 | Tab / ⇧Tab | Next / previous inbox with unread mail. |
 | Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
@@ -74,10 +76,12 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | ⇧⌘7 · ⇧⌘8 · ⌘K | Numbered list, bulleted list, link. Tab and ⇧Tab change a list item’s level. |
 | ⌥T · ⌥R | Show only unread threads, show every thread. |
 | / · G · ⌘R | Search all mail, go to an inbox, folder or draft, check for mail. |
-| V · O · I | Load images in this message, open the attachment, show the sending app. |
+| V · ⇧V | Load images in this message, always load them from this sender. ⇧V again stops. |
+| . | Show or hide quoted text. |
+| O · I | Open the attachment, show the sending app. |
 | ⌘K or ? | Every command. |
 
-Designed email appears as it was designed, with scripts off and internet images blocked until you press V.
+Designed email appears as it was designed, with scripts off and internet images blocked until you press V. ⇧V always loads them for that sender, except in Junk. The list of senders stays on your Mac.
 
 ## Calendar
 

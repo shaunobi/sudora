@@ -24,6 +24,7 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     public var inReplyTo: String?
     public var references: [String] = []
     public var replyingTo: String?
+    public var forwards: Bool?
     public var started = Date.now
     public var state: State?
     public var queuedAt: Date?
@@ -39,7 +40,7 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
 
     public var isBlank: Bool {
         guard files.isEmpty, quote?.edited != true, Outgoing.written(body).isEmpty else { return false }
-        return replyingTo != nil || Outgoing.bare(subject).isEmpty && recipients.isEmpty
+        return replyingTo != nil && forwards != true || Outgoing.bare(subject).isEmpty && recipients.isEmpty
             || subject.hasPrefix("Fwd: ") && recipients.isEmpty
     }
 }
@@ -56,18 +57,17 @@ public enum Outgoing {
         let subject = bare(content.subject)
         let stamp = message.date.formatted(date: .abbreviated, time: .shortened)
         let sender = Address(name: message.name, email: message.address)
+        draft.replyingTo = message.id
+        if !content.messageID.isEmpty { draft.references = content.references.filter { $0 != content.messageID } + [content.messageID] }
         if kind == .forward {
             draft.subject = "Fwd: " + subject
+            draft.forwards = true
             draft.quote = Quote(intro: "---------- Forwarded message ----------\nFrom: \(sender.full)\nDate: \(stamp)\nSubject: \(content.subject)\nTo: "
                 + content.to.map(\.full).joined(separator: ", "), text: content.text, html: content.html, forwarded: true)
             return draft
         }
         draft.subject = "Re: " + subject
-        draft.replyingTo = message.id
-        if !content.messageID.isEmpty {
-            draft.inReplyTo = content.messageID
-            draft.references = content.references.filter { $0 != content.messageID } + [content.messageID]
-        }
+        if !content.messageID.isEmpty { draft.inReplyTo = content.messageID }
         let main = message.sent ? content.to : content.replyTo.isEmpty ? [sender] : content.replyTo
         draft.to = join(main)
         if kind == .replyAll {

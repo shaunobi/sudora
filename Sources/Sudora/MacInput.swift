@@ -3,9 +3,8 @@ import SwiftUI
 import SudoraCore
 
 @MainActor final class ReaderPlace: ObservableObject {
-    @Published fileprivate(set) var id: String?
-    fileprivate(set) var top: CGFloat = 0
-    fileprivate(set) var bottom: CGFloat = 0
+    @Published fileprivate(set) var view: ClosedRange<CGFloat> = 0...0
+    @Published fileprivate(set) var frames: [String: CGRect] = [:]
 }
 
 @MainActor final class ScrollHandle: NSObject, ObservableObject {
@@ -20,7 +19,10 @@ import SudoraCore
     private var refreshPending = false
     private var held: String?
     private var expected: CGFloat = 0
+    private var steady: (id: String, y: CGFloat)?
+    private var tries = 0
     let place = ReaderPlace()
+    private(set) var heights: [String: CGFloat] = [:]
 
     @Published private(set) var moreAbove = false
     @Published private(set) var moreBelow = false
@@ -82,6 +84,36 @@ import SudoraCore
 
     func hold(_ id: String) { (held, expected) = (id, 0) }
 
+    func measured(_ id: String, _ height: CGFloat) {
+        heights[id] = height
+        release(id, height: height)
+    }
+
+    func moved(_ id: String, _ frame: CGRect?) {
+        place.frames[id] = frame
+        tries = 0
+        refreshSoon()
+    }
+
+    private func retry() {
+        guard tries < 20 else { return }
+        tries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in self?.refreshSoon() }
+    }
+
+    private func isCurrent(_ g: Geometry) -> Bool { rowID.flatMap { place.frames[$0] }.map { abs($0.minY - g.message.minY) < 1 } == true }
+
+    private func keepSteady() {
+        guard landing == nil, let steady, let frame = place.frames[steady.id], let g = geometry(), isCurrent(g) else { return }
+        let shift = frame.minY - steady.y
+        guard abs(shift) > 0.5 else { return }
+        if let glide { self.glide = (glide.start + shift, glide.end + shift, glide.began, glide.duration) }
+        self.steady = (steady.id, frame.minY)
+        move(to: g.top + shift)
+    }
+
+    var resting: CGFloat { glide?.end ?? offset }
+
     func release(_ id: String, height: CGFloat) {
         guard held == id else { return }
         (held, expected) = (nil, height)
@@ -107,6 +139,7 @@ import SudoraCore
 
     private func refresh() {
         scrollView?.layoutSubtreeIfNeeded()
+        keepSteady()
         guard let g = geometry() else { return }
         if let request = landing {
             guard request.id == rowID else { return }
@@ -119,6 +152,7 @@ import SudoraCore
             if held == request.id || g.message.height < expected { return }
             expected = 0
             landing = nil
+            steady = (request.id, g.message.minY)
             guard let g = geometry() else { return }
             let peek = request.edge == nil ? 0 : min(SmartPager.peek, g.viewport.height / 6)
             let lowerEdge = g.message.maxY - g.viewport.height
@@ -139,16 +173,19 @@ import SudoraCore
         let below = destination(.backward, current) != nil
         if moreAbove != above { moreAbove = above }
         if moreBelow != below { moreBelow = below }
-        let top = min(1, max(0, (current.viewport.minY - current.message.minY) / current.message.height))
-        let bottom = min(1, max(top, (current.viewport.maxY - current.message.minY) / current.message.height))
-        if rowID != nil, place.id != rowID || place.top != top || place.bottom != bottom {
-            (place.top, place.bottom) = (top, bottom)
-            place.id = rowID
-        }
+        guard rowID != nil else { return }
+        let view = current.viewport.minY...current.viewport.maxY
+        if place.view != view { place.view = view }
+        guard isCurrent(current) else { return retry() }
+        tries = 0
+        let inView = place.frames.filter { $0.value.maxY > view.lowerBound + 1 }
+        let top = inView.min { $0.value.minY < $1.value.minY }
+        let first = view.contains(current.message.minY) ? rowID.map { ($0, current.message.minY) } : top.map { ($0.key, $0.value.minY) }
+        steady = first.map { (id: $0.0, y: $0.1) }
     }
 
     // Klein and Bederson, "Benefits of Animated Scrolling" (2005): 300 ms suits reading.
-    private func glide(to y: CGFloat, over duration: CFTimeInterval = 0.3) {
+    func glide(to y: CGFloat, over duration: CFTimeInterval = 0.3) {
         guard let scrollView, let document = scrollView.documentView, let g = geometry() else { return }
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               scrollView.window?.occlusionState.contains(.visible) == true else { return scroll(to: y) }
@@ -187,9 +224,9 @@ import SudoraCore
         scrollView.reflectScrolledClipView(clip)
     }
 
-    func scroll(toFraction fraction: CGFloat) {
+    func center(on y: CGFloat) {
         guard let g = geometry() else { return }
-        scroll(to: g.message.minY + fraction * g.message.height - g.viewport.height / 2)
+        scroll(to: y - g.viewport.height / 2)
     }
 
     func scroll(_ action: MailAction) {

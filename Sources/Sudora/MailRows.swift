@@ -49,6 +49,30 @@ struct UnreadDot: View {
     }
 }
 
+struct UnreadBadge: View {
+    static let size: CGFloat = 17
+    let count: Int
+    var selected = false
+
+    var body: some View {
+        let ink = selected ? Color.ink : Color.deepTurquoise
+        Circle().strokeBorder(ink, lineWidth: 1.5)
+            .background(Circle().fill(count > 0 ? ink : .clear))
+            .overlay { label.foregroundStyle(.white) }
+            .frame(width: Self.size, height: Self.size)
+            .accessibilityElement()
+            .accessibilityLabel(count == 0 ? "Read" : "\(count) unread")
+    }
+
+    @ViewBuilder private var label: some View {
+        if count > 9 {
+            Image(systemName: "plus").font(.system(size: 10, weight: .heavy))
+        } else if count > 1 {
+            Text(count.formatted()).font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+        }
+    }
+}
+
 struct QueuedMark: View {
     let text: String
     let symbol: String
@@ -106,6 +130,7 @@ private struct LaterMark: View {
 private struct Indicators: View {
     let messages: [MailMessage]
     var selected = false
+    var counting = false
 
     var body: some View {
         let ink = selected ? Color.ink : Color.deepTurquoise
@@ -113,7 +138,8 @@ private struct Indicators: View {
             Image(systemName: "paperclip").font(.caption).foregroundStyle(ink).accessibilityLabel("Has attachments")
         }
         QueuedMark(messages)
-        UnreadDot(unread: messages.contains(where: \.unread), selected: selected)
+        if counting { UnreadBadge(count: messages.count(where: \.unread), selected: selected) }
+        else { UnreadDot(unread: messages.contains(where: \.unread), selected: selected) }
     }
 }
 
@@ -136,7 +162,7 @@ struct ThreadRow: View {
                         .font(.system(size: 14, weight: .semibold))
                     Spacer(minLength: 1)
                     if let later = thread.later { LaterMark(later: later) }
-                    Indicators(messages: thread.messages, selected: selected)
+                    Indicators(messages: thread.messages, selected: selected, counting: true)
                     Text(MailDate.label(latest.date))
                         .font(.caption).foregroundStyle(detail).layoutPriority(1)
                 }
@@ -185,7 +211,9 @@ struct ThreadList: View {
     @State private var visible = CGRect.zero
     @State private var position = ScrollPosition()
     @State private var revealing: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var still
     private static let inset: CGFloat = 7
+    private static let glide = 0.2
 
     private var drawn: Range<Int> {
         let count = inbox.threads.count
@@ -205,6 +233,7 @@ struct ThreadList: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(index == inbox.threadIndex ? .isSelected : [])
                     .offset(y: CGFloat(index) * ThreadRow.height)
+                    .animation(mail.listReveal.gliding && !still ? .easeOut(duration: Self.glide) : nil, value: index)
                 }
             }
             .padding(Self.inset)
@@ -216,12 +245,24 @@ struct ThreadList: View {
             if old.height != new.height { reveal() }
         }
         .onAppear { reveal() }
-        .onChange(of: inbox.thread.id) { reveal() }
         .onChange(of: inbox.threadIndex) { old, _ in if destination(old, margin: 0) == nil { reveal() } }
-        .onChange(of: mail.revealList) { reveal() }
+        .onChange(of: mail.listReveal) { _, now in now.gliding ? glide() : reveal() }
     }
 
-    private func destination(_ index: Int, margin: Int) -> CGFloat? {
+    private var margin: Int { visible.height > 3 * ThreadRow.height + 2 * Self.inset ? 1 : 0 }
+
+    private func glide() {
+        revealing?.cancel()
+        revealing = Task {
+            try? await Task.sleep(for: .milliseconds(10))
+            guard !Task.isCancelled, visible.height > 0 else { return }
+            let view = CGRect(x: 0, y: mail.list.resting, width: visible.width, height: visible.height)
+            if let y = destination(inbox.threadIndex, margin: margin, in: view) { mail.list.glide(to: y, over: Self.glide) }
+        }
+    }
+
+    private func destination(_ index: Int, margin: Int, in view: CGRect? = nil) -> CGFloat? {
+        let visible = view ?? visible
         let top = CGFloat(max(0, index - margin)) * ThreadRow.height
         let bottom = CGFloat(min(inbox.threads.count, index + margin + 1)) * ThreadRow.height + 2 * Self.inset
         if top < visible.minY - 1 { return top }
@@ -241,7 +282,6 @@ struct ThreadList: View {
 
     private func settle() -> Bool {
         guard visible.height > 0 else { return false }
-        let margin = visible.height > 3 * ThreadRow.height + 2 * Self.inset ? 1 : 0
         guard let y = destination(inbox.threadIndex, margin: margin) else { return true }
         position.scrollTo(y: y)
         return false
@@ -250,40 +290,52 @@ struct ThreadList: View {
 
 @MainActor
 struct MessageRow: View {
+    static let space = "messages"
     let message: MailMessage
     let focused: Bool
     @ObservedObject var mail: MailStore
+    @State private var near = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: focused ? 18 : 7) {
+        VStack(alignment: .leading, spacing: 14) {
             Button { mail.selectMessage(message.id) } label: { header }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(focused ? .isSelected : [])
-            if focused { details.padding(.leading, 50) }
+            details.padding(.leading, 72).padding(.trailing, 22)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, focused ? 24 : 16)
+        .padding(.bottom, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) {
-            if focused { Rectangle().fill(Color.turquoise).frame(width: 3).padding(.vertical, 12) }
-        }
         .overlay(alignment: .bottom) { Divider() }
+        .overlay {
+            if focused { Rectangle().strokeBorder(Color.turquoise, lineWidth: 2).allowsHitTesting(false) }
+        }
+        .overlay(alignment: .leading) {
+            if focused { Rectangle().fill(Color.turquoise).frame(width: 7) }
+        }
+        .onGeometryChange(for: Bool.self) { row in
+            guard let view = row.bounds(of: .scrollView) else { return false }
+            return view.insetBy(dx: 0, dy: -view.height).intersects(CGRect(origin: .zero, size: row.size))
+        } action: { near = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { mail.reader.moved(message.id, $0) }
+        .onDisappear { mail.reader.moved(message.id, nil) }
+        .onChange(of: near && mail.contents[message.id] != nil, initial: true) { _, ready in if ready { mail.loadInline(message) } }
     }
 
     private var header: some View {
         HStack(spacing: 11) {
-            Initials(name: message.name, size: focused ? 39 : 31)
+            Initials(name: message.name, size: 39)
+                .background(focused ? Color.white : Color.clear, in: Circle())
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(message.sent ? "Me" : message.name)
-                        .font(.system(size: focused ? 15 : 14, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Indicators(messages: [message])
                     Spacer(minLength: 4)
                     Text(MailDate.label(message.date, expanded: true))
                         .foregroundStyle(.secondary).font(.callout)
                 }
                 HStack(spacing: 8) {
-                    Text(focused ? recipients : message.preview)
+                    Text(recipients)
                     if let guess = message.guess, guess.app != "Unknown" {
                         Text(guess.confidence + " · " + guess.app)
                             .font(.caption).layoutPriority(1)
@@ -293,11 +345,9 @@ struct MessageRow: View {
                 .foregroundStyle(.secondary)
             }
             .lineLimit(1)
-            if !focused {
-                Image(systemName: "chevron.right")
-                    .font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
-            }
         }
+        .padding(.horizontal, 22).padding(.vertical, 14)
+        .background(focused ? Color.paleTurquoise.opacity(0.6) : Color.clear)
         .contentShape(Rectangle())
     }
 
@@ -310,18 +360,9 @@ struct MessageRow: View {
     @ViewBuilder private var details: some View {
         if let content = mail.contents[message.id] {
             if let invitation = mail.invitation(message.id) { InvitationCard(invitation: invitation, queued: mail.answer(to: message.id)?.answer, mail: mail) }
-            if mail.enabled(.images) {
-                HStack(spacing: 10) {
-                    Image(systemName: "photo").accessibilityHidden(true)
-                    Text("Images from the internet are blocked.")
-                    Button("Load images (V)") { mail.perform(.images) }.buttonStyle(.link)
-                }
-                .font(.callout).foregroundStyle(.secondary)
-            }
-            MailBody(id: message.id, content: content, images: mail.imagesAllowed.contains(message.id),
-                     inline: mail.inline[message.id] ?? [:]) {
-                mail.reader.release(message.id, height: $0)
-            } pictured: { mail.pictures.set(message.id, $0) } mailto: { mail.write(to: $0) }
+            if mail.readings[message.id]?.remoteImages == true, message.draft == nil { images }
+            MailBody(id: message.id, content: content, reading: mail.readings[message.id], images: mail.showsImages(message.id),
+                     inline: mail.inline[message.id] ?? [:], near: near || focused, mail: mail)
             if !content.attachments.isEmpty { attachments(content.attachments) }
             if message.draft != nil, mail.inbox?.message.id == message.id, mail.canPerform(.edit) {
                 HStack {
@@ -332,6 +373,23 @@ struct MessageRow: View {
         } else {
             ProgressView().controlSize(.small)
         }
+    }
+
+    private var images: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "photo").accessibilityHidden(true)
+            if mail.alwaysShowsImages(message), mail.showsImages(message.id) {
+                Text("Images from this sender always load.")
+                Button("Stop (⇧V)") { mail.alwaysShowImages(message) }
+            } else {
+                if !mail.showsImages(message.id) {
+                    Text("Images from the internet are blocked.")
+                    Button("Load images (V)") { mail.showImages(message) }
+                }
+                if mail.folder?.role != .junk { Button("Always from this sender (⇧V)") { mail.alwaysShowImages(message) } }
+            }
+        }
+        .buttonStyle(.link).font(.callout).foregroundStyle(.secondary)
     }
 
     private func attachments(_ parts: [MessagePart]) -> some View {

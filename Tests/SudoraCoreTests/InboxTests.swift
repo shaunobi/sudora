@@ -114,7 +114,7 @@ final class InboxTests: XCTestCase {
 
     func testTriageWalksTheSameUnreadMailInBothDirectionsThenContinues() throws {
         var inbox = try sample()
-        let order = ["training-1", "contract-1", "checkin-1", "brief-1", "visit-2", "drawings-1", "research-1", "visit-1", "forecast-1", "timeline-1"]
+        let order = ["training-1", "contract-1", "checkin-1", "brief-1", "drawings-1", "research-1", "visit-2", "visit-1", "forecast-1", "timeline-1"]
         for id in order.dropFirst() {
             XCTAssertTrue(inbox.nextIsUnread)
             XCTAssertTrue(inbox.step(.forward))
@@ -127,6 +127,41 @@ final class InboxTests: XCTestCase {
         }
         XCTAssertTrue(inbox.step(.backward), "Older mail stays reachable after the last unread message.")
         assertCounts(inbox)
+    }
+
+    private func thread(_ id: String, _ messages: [(id: String, hour: Double, unread: Bool)]) -> MailThread {
+        MailThread(id: id, subject: id, messages: messages.map {
+            MailMessage(id: $0.id, folder: 1, name: "Ada", address: "ada@example.com", date: Date(timeIntervalSince1970: $0.hour * 3600),
+                        preview: "", sent: false, movable: true, hasAttachments: false, guess: nil, unreadOnServer: $0.unread,
+                        flags: .init(isNew: false, unread: $0.unread))
+        })
+    }
+
+    func testThreadsGoFromBottomToTopAndHoldStillWhileOpen() throws {
+        let rows = [thread("low", [("l1", 1, true), ("l2", 6, true)]), thread("mid", [("m1", 7, false)]), thread("top", [("t1", 2, true), ("t2", 9, true)])]
+        var draft = Draft()
+        (draft.replyingTo, draft.started) = ("m1", Date(timeIntervalSince1970: 7.5 * 3600))
+        let own = Address(email: "me@example.com")
+        let key = draft.key(own: own.email)
+        var inbox = try XCTUnwrap(Inbox(threads: rows.adding([draft], own: own, startingThreads: true)))
+        var seen = [inbox.message.id]
+        while inbox.step(.forward) { seen.append(inbox.message.id) }
+        XCTAssertEqual(seen, ["l1", "l2", key, "t1", "t2"])
+
+        inbox.selectMessage("l2")
+        var reply = Draft()
+        (reply.replyingTo, reply.started) = ("l2", Date(timeIntervalSince1970: 20 * 3600))
+        XCTAssertTrue(inbox.refresh(rows.adding([draft, reply], own: own, startingThreads: true)))
+        XCTAssertEqual(inbox.threads.map(\.id), ["top", "mid", "low"], "The open thread doesn’t move.")
+        XCTAssertTrue(inbox.step(.forward))
+        XCTAssertTrue(inbox.step(.forward))
+        XCTAssertEqual(inbox.message.id, key)
+        XCTAssertEqual(inbox.threads.map(\.id), ["low", "top", "mid"], "It moves up when it’s left.")
+        inbox.markRead("l2")
+        XCTAssertEqual(inbox.message.id, key)
+        XCTAssertEqual(inbox.changes.map(\.key), ["l2"])
+        XCTAssertNotNil(inbox.decide(.undo))
+        XCTAssertTrue(inbox.changes.isEmpty)
     }
 
     func testNewestFirstTriageKeepsGoingDown() throws {

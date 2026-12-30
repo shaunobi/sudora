@@ -71,7 +71,7 @@ struct ComposePane: View {
                                 Button("Leave out") { draft.quote = nil; writing.focus() }.buttonStyle(.link)
                                     .help("Send without the original message")
                             }
-                            QuotedMail(quote: quote, images: mail.imagesAllowed.contains(draft.replyingTo ?? ""),
+                            QuotedMail(quote: quote, images: draft.replyingTo.map(mail.showsImages) == true,
                                        inline: mail.inline[draft.key(own: mail.own.email)] ?? [:], controller: writing) { draft.quote?.edit($0) }
                                 .equatable()
                         }
@@ -237,8 +237,8 @@ private struct QuotedMail: View, @MainActor Equatable {
     static func == (a: Self, b: Self) -> Bool { a.images == b.images && a.inline == b.inline }
 
     var body: some View {
-        DesignedMail(page: HTMLText.page(quote.original, images: images, inline: inline, editable: true), images: images,
-                     controller: controller, edited: edited, mailto: { _ in }, pictured: { _ in }) { height = $0 }
+        let page = HTMLText.page(quote.original, images: images, inline: inline, editable: true)
+        DesignedMail(key: page, images: images, controller: controller, edited: edited) { page } pictured: { _ in } measured: { height = $0 }
             .frame(height: height)
             .padding(.leading, 12)
             .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 2) }
