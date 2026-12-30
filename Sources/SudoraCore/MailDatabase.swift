@@ -48,6 +48,7 @@ public actor MailDatabase {
         CREATE TABLE IF NOT EXISTS changes(folder INTEGER, key TEXT, unread INTEGER, move TEXT, PRIMARY KEY(folder, key));
         CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, value BLOB, updated REAL);
         CREATE TABLE IF NOT EXISTS people(email TEXT PRIMARY KEY, name TEXT, written INTEGER);
+        CREATE TABLE IF NOT EXISTS later(key TEXT PRIMARY KEY, until REAL, newest REAL);
         CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(subject, people, body, content='', contentless_delete=1);
         """)
     }
@@ -62,7 +63,7 @@ public actor MailDatabase {
 
     public func erase() throws {
         try db.transaction {
-            for table in ["meta", "folders", "messages", "contents", "links", "local", "changes", "drafts", "people", "search"] {
+            for table in ["meta", "folders", "messages", "contents", "links", "local", "changes", "drafts", "people", "later", "search"] {
                 try db.run("DELETE FROM \(table)")
             }
         }
@@ -208,7 +209,7 @@ public actor MailDatabase {
     LEFT JOIN changes c ON c.folder=m.folder AND c.key=m.key
     """
 
-    public func threads(in folder: MailFolder) throws -> [MailThread] {
+    public func threads(in folder: MailFolder, now: Date = .now) throws -> [MailThread] {
         let rows = try db.rows("""
         SELECT \(Self.columns), m.thread IN (SELECT thread FROM messages WHERE folder=?1 AND deleted=0)
         FROM \(Self.joins) WHERE m.deleted=0 AND (m.folder=?1 OR (?2 AND f.role='sent'))
@@ -220,10 +221,10 @@ public actor MailDatabase {
         """, folder.id, ![.trash, .junk, .drafts].contains(folder.role), folder.role == .inbox) { row in
             try Self.message(row, movable: (row.int(1) == folder.id || !row.bool(16)) && ![.trash, .drafts].contains(folder.role))
         }
-        return Self.group(rows)
+        return Self.group(rows, later: folder.role == .inbox ? try later(now) : [:])
     }
 
-    public func search(_ text: String) throws -> [MailThread] {
+    public func search(_ text: String, now: Date = .now) throws -> [MailThread] {
         let words = text.split(whereSeparator: \.isWhitespace).map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"*" }
         guard !words.isEmpty else { return [] }
         let rows = try db.rows("""
@@ -234,7 +235,7 @@ public actor MailDatabase {
         """, words.joined(separator: " ")) { row in
             try Self.message(row, movable: ["inbox", "other", "archive"].contains(row.text(15)))
         }
-        return Self.group(rows)
+        return Self.group(rows, later: try later(now))
     }
 
     private static func message(_ row: SQLite.Row, movable: Bool) throws -> (thread: Int64, subject: String, message: MailMessage) {
@@ -249,7 +250,31 @@ public actor MailDatabase {
                          move: row.optionalText(12).flatMap(Move.init(rawValue:)))))
     }
 
-    private static func group(_ rows: [(thread: Int64, subject: String, message: MailMessage)]) -> [MailThread] {
+    private func later(_ now: Date) throws -> [Int64: Later] {
+        let rows = try db.rows("""
+        SELECT m.thread, l.until, l.newest, MAX(CASE WHEN m.sent=0 THEN m.date ELSE 0 END), MAX(m.date)
+        FROM messages m JOIN (SELECT k.thread, MAX(until) until, newest FROM later JOIN messages k USING(key) GROUP BY k.thread) l
+        ON l.thread=m.thread WHERE m.deleted=0 GROUP BY m.thread
+        """) { row in
+            func date(_ i: Int32) -> Date { Date(timeIntervalSince1970: row.double(i)) }
+            return (row.int(0), Later.state(until: date(1), newestThen: date(2), newestReceived: date(3), newest: date(4), now: now))
+        }
+        return Dictionary(uniqueKeysWithValues: rows.compactMap { id, state in state.map { (id, $0) } })
+    }
+
+    public func push(_ thread: MailThread, until: Date?) throws {
+        let keys = thread.messages.filter { $0.draft == nil }.map(\.id)
+        try db.transaction {
+            for key in keys { try db.run("DELETE FROM later WHERE key=?", key) }
+            guard let until, let key = keys.first else { return }
+            try db.run("""
+            INSERT INTO later SELECT ?1, ?2, COALESCE(MAX(date),0) FROM messages
+            WHERE sent=0 AND deleted=0 AND thread=(SELECT thread FROM messages WHERE key=?1 LIMIT 1)
+            """, key, until.timeIntervalSince1970)
+        }
+    }
+
+    private static func group(_ rows: [(thread: Int64, subject: String, message: MailMessage)], later: [Int64: Later]) -> [MailThread] {
         var seen = Set<String>()
         var order: [Int64] = []
         var groups: [Int64: (subject: String, date: Date, messages: [MailMessage])] = [:]
@@ -263,7 +288,7 @@ public actor MailDatabase {
         return order.compactMap { id in
             guard let group = groups[id] else { return nil }
             let subject = Outgoing.bare(group.subject)
-            return MailThread(id: String(id), subject: subject.isEmpty ? "(No subject)" : subject, messages: group.messages)
+            return MailThread(id: String(id), subject: subject.isEmpty ? "(No subject)" : subject, messages: group.messages, later: later[id])
         }
     }
 

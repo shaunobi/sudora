@@ -43,6 +43,8 @@ Drag the space between the list and the reader to resize them. Double-click it t
 
 Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read.
 
+Press P to push a thread to a later date. Pick a time or type one, such as “fri 2pm”, “3 days” or “jan 5”. The thread leaves the list right away and comes back on top, marked Returned, at that time, or earlier if someone replies. U takes the mark off. Dates without a time mean 8 AM. Pushed threads stay in the inbox on the server, so other Macs and mail apps still show them.
+
 The map on the right shows the whole thread, with the part on screen highlighted. Click or drag it to move.
 
 The mail server tells Sudora about new inbox mail right away if it supports IMAP IDLE. Sudora also checks every minute.
@@ -60,6 +62,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
 | U | Mark read or unread. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
+| P · ⇧P | Push the thread to a later date, see pushed threads and bring one back. |
 | ⌘Z | Undo. |
 | $ | Review, then save changes and send waiting messages. |
 | C · R · A · F | New message, reply, reply all, forward. |

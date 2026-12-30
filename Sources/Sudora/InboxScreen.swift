@@ -50,6 +50,8 @@ struct InboxScreen: View {
                 switch panel {
                 case .commands: CommandChooser(mail: mail)
                 case .folders: FolderChooser(mail: mail)
+                case .push: LaterChooser(mail: mail)
+                case .pushed: PushedChooser(mail: mail)
                 case .review(let changes, let sending): ReviewPanel(changes: changes, sending: sending, mail: mail)
                 case .calendar: CalendarPanel(mail: mail)
                 case .evidence: if let guess = mail.inbox?.message.guess { evidence(guess) }
@@ -190,6 +192,7 @@ struct InboxScreen: View {
             hint("U", "Read or unread")
             hint("E", "Archive")
             hint("D", "Delete")
+            hint("P", "Push to later")
             hint("R", "Reply")
             hint("$", "Save")
             hint("/", "Search")

@@ -52,23 +52,31 @@ public struct Inbox: Sendable {
 
     private mutating func load(_ rows: [MailThread]) -> Bool {
         let rows = rows.filter { !$0.messages.isEmpty }
-            .sorted { MailMessage.newer($0.messages[0], $1.messages[0]) }
+            .sorted(by: Self.above)
         guard !rows.isEmpty else { return false }
         threads = rows
         arrivalOrder = rows.indices.flatMap { i in
             rows[i].messages.indices.map { Position(thread: i, message: $0) }
         }.sorted { a, b in
-            MailMessage.newer(rows[b.thread].messages[b.message], rows[a.thread].messages[a.message])
+            let (x, y) = (rows[a.thread].messages[a.message], rows[b.thread].messages[b.message])
+            let (dx, dy) = (rows[a.thread].returned ?? x.date, rows[b.thread].returned ?? y.date)
+            return dx == dy ? MailMessage.newer(y, x) : dx < dy
         }
         arrivalIndex = Dictionary(arrivalOrder.enumerated().map { i, p in
             (rows[p.thread].messages[p.message].id, i)
         }, uniquingKeysWith: { first, _ in first })
         (unreadCount, queuedCount) = (0, 0)
+        for thread in rows where thread.returned != nil { route.insert(thread.messages[0].id) }
         for message in rows.lazy.flatMap(\.messages) {
             count(message, 1)
             if !message.sent, message.unread || message.unreadOnServer { route.insert(message.id) }
         }
         return true
+    }
+
+    private static func above(_ a: MailThread, _ b: MailThread) -> Bool {
+        let (x, y) = (a.returned ?? a.messages[0].date, b.returned ?? b.messages[0].date)
+        return x == y ? MailMessage.newer(a.messages[0], b.messages[0]) : x > y
     }
 
     private static func waiting(_ message: MailMessage) -> Bool { message.unread && !message.sent }
@@ -82,7 +90,7 @@ public struct Inbox: Sendable {
         self.unreadOnly = unreadOnly
         if startingOver { route = [] }
         let current = message.id
-        let latest = thread.messages[0]
+        let place = thread
         let returning = contextAnchorID
         let untouched = landed && Self.waiting(message)
         guard load(rows) else { return false }
@@ -98,7 +106,7 @@ public struct Inbox: Sendable {
             focus = Position(thread: 0, message: 0)
             if heading == .forward { start(navigation) } else { focus = end(.forward) ?? focus }
         } else {
-            focus = entry(in: threads.lastIndex { MailMessage.newer($0.messages[0], latest) } ?? 0)
+            focus = entry(in: threads.lastIndex { Self.above($0, place) } ?? 0)
             landed = true
         }
         return true
@@ -132,6 +140,8 @@ public struct Inbox: Sendable {
             }
         }
     }
+
+    public mutating func settleReturned() { threads[focus.thread].later = nil }
 
     public mutating func forgetHistory() { history.removeAll() }
 
@@ -286,6 +296,10 @@ public struct Inbox: Sendable {
         switch action {
         case .open:
             return nil
+        case .push:
+            log(.push, id: id, at: time, before: before, after: before)
+            leaveThread()
+            return output.decisions.last
         case .undo:
             guard let edit = history.popLast(), let index = arrivalIndex[edit.focus] else { return nil }
             focus = arrivalOrder[index]

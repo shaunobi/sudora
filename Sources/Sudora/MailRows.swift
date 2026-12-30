@@ -2,6 +2,13 @@ import SwiftUI
 import SudoraCore
 
 enum MailDate {
+    static func later(_ value: Date) -> String {
+        let time = value.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(value) { return "Today, " + time }
+        let year = Calendar.current.isDate(value, equalTo: .now, toGranularity: .year)
+        return value.formatted(year ? .dateTime.weekday().month().day() : .dateTime.weekday().month().day().year()) + ", " + time
+    }
+
     static func label(_ value: Date, expanded: Bool = false) -> String {
         let time = value.formatted(date: .omitted, time: .shortened)
         if Calendar.current.isDateInToday(value) { return time }
@@ -80,6 +87,22 @@ struct QueuedMark: View {
     }
 }
 
+private struct LaterMark: View {
+    let later: Later
+
+    var body: some View {
+        let returned = if case .returned = later { true } else { false }
+        Label(returned ? "Returned" : "Pushed", systemImage: returned ? "clock.arrow.circlepath" : "clock.fill")
+            .labelStyle(.titleAndIcon)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, 6).frame(height: 17)
+            .background(returned ? Color.amber : Color.paleTurquoise, in: Capsule())
+            .fixedSize()
+            .help(returned ? "Back from later. Press U when you’re done with it, or P to push it again." : "Pushed to a later date.")
+    }
+}
+
 private struct Indicators: View {
     let messages: [MailMessage]
     var selected = false
@@ -112,6 +135,7 @@ struct ThreadRow: View {
                     Text(latest.sent ? "Me" : latest.name)
                         .font(.system(size: 14, weight: .semibold))
                     Spacer(minLength: 1)
+                    if let later = thread.later { LaterMark(later: later) }
                     Indicators(messages: thread.messages, selected: selected)
                     Text(MailDate.label(latest.date))
                         .font(.caption).foregroundStyle(detail).layoutPriority(1)
