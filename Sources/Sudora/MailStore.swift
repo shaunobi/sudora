@@ -10,7 +10,7 @@ struct Sending: Identifiable {
 }
 
 enum MailPanel: Identifiable {
-    case commands, folders, push, pushed, evidence, calendar, review([QueuedChange], [Sending])
+    case commands, folders, push, pushed, evidence, calendar, whatsNew([ReleaseNotes]), review([QueuedChange], [Sending])
     var id: String {
         switch self {
         case .commands: "commands"
@@ -19,6 +19,7 @@ enum MailPanel: Identifiable {
         case .pushed: "pushed"
         case .evidence: "evidence"
         case .calendar: "calendar"
+        case .whatsNew: "whatsNew"
         case .review: "review"
         }
     }
@@ -148,6 +149,8 @@ enum MailPanel: Identifiable {
             }
             calendar = try await database.value("calendar")
             imageSenders = try await database.value("imageSenders") ?? []
+            let news = try await database.unread(ReleaseNotes.all)
+            if !news.isEmpty, panel == nil, editing == nil { panel = .whatsNew(news) }
             guard let settings: AccountSettings = try await database.value("account") else {
                 phase = .setup
                 return
@@ -693,6 +696,14 @@ enum MailPanel: Identifiable {
         }
     }
 
+    func finishReading(_ news: [ReleaseNotes]) {
+        panel = nil
+        pending = Task { [pending] in
+            await pending?.value
+            do { try await database?.markRead(news) } catch { problem = error.localizedDescription }
+        }
+    }
+
     func toggleQuote(_ id: String) {
         if quotesShown.remove(id) == nil { quotesShown.insert(id) }
         if contents[id]?.html == nil { pictures.forget(id) }
@@ -776,6 +787,7 @@ enum MailPanel: Identifiable {
         case .push: panel = .push; return
         case .pushed: panel = .pushed; return
         case .undo: if let lastPush { undoPush(lastPush); return }
+        case .whatsNew: panel = .whatsNew(ReleaseNotes.all); return
         case .calendar: panel = .calendar; return
         case .changeSignIn: phase = .setup; return
         case .removeAccount: question = .removeAccount; return

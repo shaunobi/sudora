@@ -12,10 +12,7 @@ struct CalendarSheet: View {
     var body: some View {
         switch panel {
         case .commands:
-            Chooser(prompt: "Find a command", choices: CalendarAction.allCases.map { action in
-                Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: calendar.canPerform(action)) { calendar.choose { calendar.perform(action) } }
-            } + [Choice(id: "connect", title: "Connect a calendar account…", detail: "") { calendar.choose { calendar.panel = .connect } }]
-              + calendar.others.map { other in Choice(id: other.id, title: "Disconnect \(other.user)", detail: "") { calendar.choose { calendar.disconnect(other) } } }, close: close)
+            Chooser(prompt: "Find a command", choices: commands, close: close)
         case .connect: ConnectCalendar(calendar: calendar)
         case .calendars:
             Chooser(prompt: "Show or hide a calendar", choices: calendar.calendars.map { info in
@@ -26,6 +23,18 @@ struct CalendarSheet: View {
         case .cleanUp(let count, let unclear): cleaned(count, unclear)
         case .review(let changes): CalendarReview(changes: changes, calendar: calendar)
         }
+    }
+
+    private var commands: [Choice] {
+        var choices: [Choice] = CalendarAction.allCases.map { action in
+            Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: calendar.canPerform(action)) { calendar.choose { calendar.perform(action) } }
+        }
+        choices.append(Choice(id: "connect", title: "Connect a calendar account…", detail: "") { calendar.choose { calendar.panel = .connect } })
+        for other in calendar.others {
+            choices.append(Choice(id: other.id, title: "Disconnect \(other.user)", detail: "") { calendar.choose { calendar.disconnect(other) } })
+        }
+        choices.append(Choice(id: "whatsNew", title: MailAction.whatsNew.title, detail: "") { calendar.choose { calendar.mail.panel = .whatsNew(ReleaseNotes.all) } })
+        return choices
     }
 
     private func scope(_ question: CalendarStore.Question) -> some View {

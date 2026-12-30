@@ -79,7 +79,12 @@ struct CalendarScreen: View {
         .background(CalendarKeys(calendar: calendar))
         .toolbar { tools }
         .sheet(item: $calendar.panel, onDismiss: calendar.didDismissPanel) { CalendarSheet(panel: $0, calendar: calendar).tint(.deepTurquoise) }
-        .sheet(item: $mail.panel) { _ in CalendarPanel(mail: mail).tint(.deepTurquoise) }
+        .sheet(item: $mail.panel) { panel in
+            Group {
+                if case .whatsNew(let news) = panel { WhatsNewPanel(news: news, mail: mail) } else { CalendarPanel(mail: mail) }
+            }
+            .tint(.deepTurquoise)
+        }
         .onOpenURL { calendar.switchTo(mail: true); mail.write(to: $0) }
     }
 

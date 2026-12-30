@@ -1,0 +1,39 @@
+[
+  {
+    "date": "2026-12-30",
+    "notes": [
+      {
+        "title": "Calendar",
+        "text": "See your events by day, week or month, or as a list. Create events, invite people and answer invitations. Press ⌘2 to open the calendar and ⌘1 to return to mail. It works with ownCloud, Nextcloud and other CalDAV servers."
+      },
+      {
+        "title": "Automatic inboxes",
+        "text": "Mail is sorted into Unread, Sent, the companies you write with, Newsletters, Notifications and Other. Press Tab for the next inbox with unread mail and ⇧Tab for the previous one. Nothing moves on the mail server."
+      },
+      {
+        "title": "Push to later",
+        "text": "Press P to set a thread aside until a time you pick or type, such as “fri 2pm”. It comes back on top at that time, or earlier if someone replies. ⇧P lists the threads you pushed."
+      },
+      {
+        "title": "One thread at a time",
+        "text": "K goes through a thread’s unread messages and drafts before it moves up to the next thread, and J goes back down. The current message is outlined, and reply, forward and the other keys act on it. The dot in the list shows the number of unread messages when there are two or more."
+      },
+      {
+        "title": "Whole messages, folded quotes",
+        "text": "Every message in a thread is shown in full. Text quoted from an earlier message is folded behind “•••”. Press . to show or hide it."
+      },
+      {
+        "title": "Read and unread",
+        "text": "U marks a message read, and pressing it again marks it unread. M no longer does this. Queueing a reply or forward also marks the message you answered or forwarded read."
+      },
+      {
+        "title": "Images from people you trust",
+        "text": "Press ⇧V to always load images from a sender, and again to stop."
+      },
+      {
+        "title": "Attachments named winmail.dat",
+        "text": "Outlook sometimes packs a message and its attachments into a file called winmail.dat. Sudora now opens it and shows what’s inside."
+      }
+    ]
+  }
+]

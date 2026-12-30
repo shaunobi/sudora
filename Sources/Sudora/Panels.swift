@@ -136,6 +136,59 @@ struct FolderChooser: View {
     }
 }
 
+private struct QuitWhileOpen: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() { window?.preventsApplicationTerminationWhenModal = false }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+
+@MainActor
+struct WhatsNewPanel: View {
+    let news: [ReleaseNotes]
+    @ObservedObject var mail: MailStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("What’s new").font(.title2.bold())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    ForEach(news) { release($0) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 440)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("To see this again, press ⌘K and choose “\(MailAction.whatsNew.title)”.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Done", action: done).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .background { Button("Done", action: done).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+        .background(QuitWhileOpen())
+    }
+
+    private func release(_ release: ReleaseNotes) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(release.name).font(.callout.weight(.medium)).foregroundStyle(Color.deepTurquoise)
+            ForEach(release.notes) { note in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(note.title).font(.headline)
+                    Text(note.text).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func done() { mail.finishReading(news) }
+}
+
 @MainActor
 struct ReviewPanel: View {
     let changes: [QueuedChange]

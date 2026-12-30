@@ -24,7 +24,7 @@ enum MailAction: CaseIterable {
     case toggleRead, push, pushed, archive, delete, spam, undo, save
     case compose, edit, reply, replyAll, forwardMail
     case images, senderImages, quote, openAttachment, accept, decline, sender
-    case search, folders, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
+    case search, folders, startReadThrough, startTriage, refresh, commands, whatsNew, calendar, changeSignIn, removeAccount
 
     enum Group: String, CaseIterable {
         case navigate = "Navigate"
@@ -97,6 +97,7 @@ enum MailAction: CaseIterable {
         case .startTriage: Spec(.mailbox, "Show only unread threads", MailKey("T", option: true))
         case .refresh: Spec(.mailbox, "Check for new mail", MailKey("R", command: true))
         case .commands: Spec(.mailbox, "Find commands and shortcuts", MailKey("K", command: true), MailKey("?"))
+        case .whatsNew: Spec(.mailbox, "Show what’s new")
         case .calendar: Spec(.mailbox, "Connect a calendar…")
         case .changeSignIn: Spec(.mailbox, "Change sign-in or servers…")
         case .removeAccount: Spec(.mailbox, "Remove account from this Mac…")
@@ -120,6 +121,6 @@ enum MailAction: CaseIterable {
     }
 
     var worksWithoutMail: Bool {
-        [.compose, .folders, .pushed, .startReadThrough, .startTriage, .search, .refresh, .save, .commands, .calendar, .changeSignIn, .removeAccount].contains(self)
+        [.compose, .folders, .pushed, .startReadThrough, .startTriage, .search, .refresh, .save, .commands, .whatsNew, .calendar, .changeSignIn, .removeAccount].contains(self)
     }
 }

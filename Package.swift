@@ -12,7 +12,7 @@ let package = Package(
     name: "Sudora",
     platforms: [.macOS(.v26)],
     targets: [
-        .target(name: "SudoraCore", resources: [.embedInCode("Resources/inbox.json")], swiftSettings: settings),
+        .target(name: "SudoraCore", resources: [.embedInCode("Resources/inbox.json"), .embedInCode("Resources/whats-new.json")], swiftSettings: settings),
         .testTarget(name: "SudoraCoreTests", dependencies: ["SudoraCore"],
                     exclude: ["practice_server.py"], swiftSettings: settings)
     ]

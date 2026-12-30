@@ -7,6 +7,7 @@
 - Express behavior through code and tests. Only add code comments that cite a specific external source.
 - Keep disk access, networking, parsing and model work off the UI thread. Test changes with `swift test` in both builds: set `SUDORA_STAGE` to `reading` and `full`.
 - Code that changes or sends mail goes inside `#if CHANGES`, so the `reading` build can’t contain it.
+- Add a note to `Sources/SudoraCore/Resources/whats-new.json` in the same commit as any change a person would notice. Put it under today’s date, with the newest date first, and say in plain words what they can do now. Skip fixes and internal work nobody would notice. If a change alters something already noted under today’s date, correct that note. Changing a note’s date or title shows it again to people who have read it.
 - Never put real mail, addresses or passwords in code, tests, logs or commits.
 
 ## Product rules

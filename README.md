@@ -31,6 +31,8 @@ brew install --cask shaunobi/tap/sudora
 
 About ten seconds after it opens, an installed copy runs the same two commands you would, in the background: `brew update`, then `brew upgrade --cask shaunobi/tap/sudora`. Sudora stays open while Homebrew replaces it, and the new version starts the next time you open it. Mail, drafts and unsaved changes stay. Homebrew’s output from the last check is in `updates.log`, next to the mail.
 
+After an update, Sudora opens with a list of what’s new since you last read it and shows it each time until you choose Done. To see every note again, press ⌘K and choose “Show what’s new”.
+
 Copies that Homebrew didn’t install never update themselves. That includes builds from `scripts/app.sh` and `Sudora.dmg` from the [latest release](https://github.com/shaunobi/sudora/releases/latest).
 
 Every push to `main` that changes more than documents is tested, signed, checked by Apple and released by GitHub, which then puts the new version in `Casks/sudora.rb` in [shaunobi/homebrew-tap](https://github.com/shaunobi/homebrew-tap).

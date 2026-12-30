@@ -54,6 +54,7 @@ struct InboxScreen: View {
                 case .pushed: PushedChooser(mail: mail)
                 case .review(let changes, let sending): ReviewPanel(changes: changes, sending: sending, mail: mail)
                 case .calendar: CalendarPanel(mail: mail)
+                case .whatsNew(let news): WhatsNewPanel(news: news, mail: mail)
                 case .evidence: if let guess = mail.inbox?.message.guess { evidence(guess) }
                 }
             }

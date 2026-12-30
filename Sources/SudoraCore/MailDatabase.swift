@@ -73,6 +73,7 @@ public actor MailDatabase {
     }
 
     public func erase() throws {
+        let read: Set<String>? = try value(Self.notesRead)
         try db.transaction {
             for table in ["meta", "folders", "messages", "contents", "links", "local", "changes", "drafts", "people", "parties", "later", "search"] {
                 try db.run("DELETE FROM \(table)")
@@ -80,6 +81,7 @@ public actor MailDatabase {
         }
         companies = [:]
         try set("sorting", Self.rules)
+        if let read { try set(Self.notesRead, read) }
         try db.script("VACUUM")
     }
 
