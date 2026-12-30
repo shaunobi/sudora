@@ -52,6 +52,17 @@ struct FreeTimes: View {
         .frame(height: 13).accessibilityHidden(true)
     }
 
+    private func hours(_ time: Availability.Time) -> String {
+        time.start.formatted(date: .omitted, time: .shortened) + " – " + time.end.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func block(_ time: Availability.Time, _ width: CGFloat) -> some View {
+        let x = place(time.start, width), length = max(2, place(time.end, width) - x - 1)
+        let color: Color = time.overlaps(start, end) ? .rose : .gray.opacity(0.55)
+        return RoundedRectangle(cornerRadius: 2).fill(color).frame(width: length).offset(x: x)
+            .help(time.title.isEmpty ? hours(time) : time.title + ", " + hours(time))
+    }
+
     private func lane(_ person: Availability) -> some View {
         let clashes = person.clashes(start, end), name = person.source == .own ? "You" : person.address.label
         return VStack(alignment: .leading, spacing: 2) {
@@ -63,13 +74,7 @@ struct FreeTimes: View {
             }
             GeometryReader { area in
                 RoundedRectangle(cornerRadius: 3).fill(Color.gray.opacity(0.1))
-                ForEach(person.times.filter { $0.overlaps(span.lowerBound, span.upperBound) }, id: \.self) { time in
-                    let x = place(time.start, area.size.width)
-                    RoundedRectangle(cornerRadius: 2).fill(time.overlaps(start, end) ? Color.rose : Color.gray.opacity(0.55))
-                        .frame(width: max(2, place(time.end, area.size.width) - x - 1)).offset(x: x)
-                        .help([time.title, time.start.formatted(date: .omitted, time: .shortened) + " – " + time.end.formatted(date: .omitted, time: .shortened)]
-                            .filter { !$0.isEmpty }.joined(separator: ", "))
-                }
+                ForEach(person.times.filter { $0.overlaps(span.lowerBound, span.upperBound) }, id: \.self) { block($0, area.size.width) }
                 let x = place(start, area.size.width)
                 RoundedRectangle(cornerRadius: 3).strokeBorder(Color.deepTurquoise, lineWidth: 2).frame(width: max(4, place(end, area.size.width) - x)).offset(x: x)
             }
@@ -83,7 +88,7 @@ struct FreeTimes: View {
 
     private func state(_ person: Availability, _ clashes: [Availability.Time]) -> String {
         if let first = clashes.first {
-            return "Busy " + first.start.formatted(date: .omitted, time: .shortened) + " – " + first.end.formatted(date: .omitted, time: .shortened)
+            return "Busy " + hours(first)
         }
         return switch person.source {
         case .own, .server: "Free"
