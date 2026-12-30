@@ -3,7 +3,9 @@ import Foundation
 
 // https://developers.google.com/identity/protocols/oauth2/native-app
 public struct Google: Sendable {
-    public static let client = ""
+    public static let client = "415874526130-iml8tohgkikhh37i4a26sjntv2nnoarm.apps.googleusercontent.com"
+
+    static let signedOut = "Google signed Sudora out. Press ⌘K, choose “Connect a calendar account…” and sign in with Google again."
 
     let client: String
     let api: URL, dav: URL, token: URL
@@ -59,7 +61,7 @@ public struct Google: Sendable {
         request.httpBody = Data(fields.merging(["client_id": client]) { $1 }.map { $0.key + "=" + Self.encode($0.value) }.sorted().joined(separator: "&").utf8)
         let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 400 || status == 401 { throw MailError.signIn("Sign in to Google again.") }
+        if status == 400 || status == 401 { throw MailError.signIn(Self.signedOut) }
         guard status == 200 else { throw MailError.refused("Google couldn’t be reached (\(status)).") }
         return try JSONDecoder().decode(Reply.self, from: data)
     }

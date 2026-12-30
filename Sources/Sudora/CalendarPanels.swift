@@ -190,10 +190,10 @@ struct ConnectCalendar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Connect a calendar account").font(.title2.bold())
-            if !Google.client.isEmpty {
-                Button { run { try await calendar.connectGoogle() } } label: { Text("Sign in with Google").frame(maxWidth: .infinity) }.controlSize(.large)
-                Text("Or connect ownCloud, Nextcloud or another CalDAV server:").foregroundStyle(.secondary)
-            } else { Text("Works with ownCloud, Nextcloud and other CalDAV servers.").foregroundStyle(.secondary) }
+            Button { run { try await calendar.connectGoogle() } } label: { Text("Sign in with Google").frame(maxWidth: .infinity) }.controlSize(.large)
+            Text("Until Google approves Sudora, only accounts on its tester list can sign in, and Google asks them to sign in again every 7 days.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Or connect ownCloud, Nextcloud or another CalDAV server:")
             Form {
                 TextField("Server address", text: $address, prompt: Text("cloud.example.com"))
                 TextField("User name", text: $user)
@@ -228,7 +228,9 @@ struct ConnectCalendar: View {
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
         (working, problem) = (true, nil)
         Task {
-            do { try await work() } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {} catch { problem = error.localizedDescription }
+            do { try await work() } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                problem = "Google sign-in was closed. If Google said access is blocked, that account isn’t on Sudora’s tester list yet."
+            } catch { problem = error.localizedDescription }
             working = false
         }
     }

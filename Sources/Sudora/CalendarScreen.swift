@@ -163,7 +163,7 @@ struct CalendarScreen: View {
             VStack(spacing: 14) {
                 Image(systemName: "calendar").font(.system(size: 40)).foregroundStyle(Color.deepTurquoise)
                 Text("Connect a calendar").font(.title2.bold())
-                Text("Works with ownCloud, Nextcloud and other CalDAV servers.").foregroundStyle(.secondary)
+                Text("Works with Google, ownCloud, Nextcloud and other CalDAV servers.").foregroundStyle(.secondary)
                 Button("Connect…") { calendar.panel = .connect }.buttonStyle(.borderedProminent).disabled(mail.phase == .opening)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

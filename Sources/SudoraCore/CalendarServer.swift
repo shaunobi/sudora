@@ -70,7 +70,7 @@ public struct CalendarServer: Sendable {
             (data, response) = try await session.data(for: request)
         }
         guard let http = response as? HTTPURLResponse else { throw MailError.closed }
-        if http.statusCode == 401, google != nil { throw MailError.signIn("Sign in to Google again.") }
+        if http.statusCode == 401, google != nil { throw MailError.signIn(Google.signedOut) }
         if http.statusCode == 401 { throw MailError.signIn("Check the calendar user name and password.") }
         return (data, http)
     }
