@@ -86,8 +86,13 @@ struct LaterChooser: View {
     @ObservedObject var mail: MailStore
 
     var body: some View {
-        Chooser(prompt: "When? Try “fri 2pm”, “3 days” or “jan 5”", choices: Later.suggestions().map { choice($0.name, $0.date) },
-                typed: { text in Later.date(from: text).map { choice(MailDate.later($0), $0) } }) { mail.panel = nil }
+        let choices: [Choice] = Later.suggestions().map { choice($0.name, $0.date) }
+        Chooser(prompt: "When? Try “fri 2pm”, “3 days” or “jan 5”", choices: choices, typed: typed) { mail.panel = nil }
+    }
+
+    private func typed(_ text: String) -> Choice? {
+        guard let date = Later.date(from: text) else { return nil }
+        return choice(MailDate.later(date), date)
     }
 
     private func choice(_ name: String, _ date: Date) -> Choice {
@@ -100,9 +105,11 @@ struct PushedChooser: View {
     @ObservedObject var mail: MailStore
 
     var body: some View {
-        Chooser(prompt: mail.pushed.isEmpty ? "Nothing is pushed to later" : "Bring a pushed thread back now", choices: mail.pushed.map { thread in
+        let prompt: String = mail.pushed.isEmpty ? "Nothing is pushed to later" : "Bring a pushed thread back now"
+        let choices: [Choice] = mail.pushed.map { thread in
             Choice(id: thread.id, title: thread.subject, detail: thread.pushedUntil.map(MailDate.later) ?? "") { mail.bringBack(thread) }
-        }) { mail.panel = nil }
+        }
+        Chooser(prompt: prompt, choices: choices) { mail.panel = nil }
     }
 }
 

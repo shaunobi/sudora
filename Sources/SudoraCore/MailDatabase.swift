@@ -282,8 +282,10 @@ public actor MailDatabase {
                 sorting.places[row.thread] = [(row.newsletter ? MailInbox.newsletters : row.machine ? .notifications : .other).id]
             }
         }
-        sorting.inboxes = [.all, .important] + clients.map { MailInbox(id: $0, name: companies[$0] ?? $0) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } + [.newsletters, .notifications, .other]
+        let found: [MailInbox] = clients.map { MailInbox(id: $0, name: companies[$0] ?? $0) }
+        sorting.inboxes = [.all, .important]
+        sorting.inboxes += found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        sorting.inboxes += [.newsletters, .notifications, .other]
         return sorting
     }
 

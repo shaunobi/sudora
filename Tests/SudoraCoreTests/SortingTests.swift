@@ -43,10 +43,12 @@ final class SortingTests: XCTestCase {
 
     func testCompaniesWrittenWithRegularlyBecomeInboxes() async throws {
         let elena = "elena@atlasroofing.example"
-        let (sorting, threads, _) = try await sort(
-            exchange(with: elena, text: "Thanks!\nElena Park | Atlas Roofing, Inc.") + exchange(with: "sam@gmail.com")
-                + exchange(with: "old@quiet.example", daysAgo: 100) + exchange(with: "kim@studio.example")
-                + [mail("once", from: "ann@stranger.example", to: own, daysAgo: 1)])
+        var received: [Arrival] = exchange(with: elena, text: "Thanks!\nElena Park | Atlas Roofing, Inc.")
+        received += exchange(with: "sam@gmail.com")
+        received += exchange(with: "old@quiet.example", daysAgo: 100)
+        received += exchange(with: "kim@studio.example")
+        received.append(mail("once", from: "ann@stranger.example", to: own, daysAgo: 1))
+        let (sorting, threads, _) = try await sort(received)
         XCTAssertEqual(sorting.inboxes.map(\.name), ["All", "Important", "Atlas Roofing", "Newsletters", "Notifications", "Other"])
         let client = threads.filter { sorting.holds($0.id, in: sorting.inboxes[2]) }
         XCTAssertEqual(client.count, 4)
@@ -54,13 +56,16 @@ final class SortingTests: XCTestCase {
     }
 
     func testEveryReceivedThreadHasAnInboxBesidesAll() async throws {
-        let (sorting, threads, _) = try await sort(exchange(with: "sam@gmail.com") + [
+        var received: [Arrival] = exchange(with: "sam@gmail.com")
+        received += [
             mail("news", from: "ann@weekly.example", to: own, daysAgo: 1, headers: [("list-unsubscribe", "<https://weekly.example>")]),
             mail("receipt", from: "no-reply@shop.example", to: own, daysAgo: 1),
             mail("pitch", from: "ann@stranger.example", to: own, daysAgo: 1),
             mail("away", from: "sam@gmail.com", to: own, daysAgo: 1, subject: "Automatic reply: Plan"),
             mail("group", from: "sam@gmail.com", to: "team@studio.example", daysAgo: 1, headers: [("list-id", "team")]),
-        ] + (0..<12).map { mail("report-\($0)", from: "reports@studio.example", to: own, daysAgo: 1) })
+        ]
+        for i in 0..<12 { received.append(mail("report-\(i)", from: "reports@studio.example", to: own, daysAgo: 1)) }
+        let (sorting, threads, _) = try await sort(received)
         func count(_ inbox: MailInbox) -> Int { threads.count { sorting.holds($0.id, in: inbox) } }
         XCTAssertEqual([MailInbox.all, .important, .newsletters, .notifications, .other].map(count), [21, 5, 1, 14, 1])
         XCTAssertEqual(sorting.unread(in: threads)[MailInbox.other.id], 1)

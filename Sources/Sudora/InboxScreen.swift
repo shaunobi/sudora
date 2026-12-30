@@ -256,23 +256,7 @@ private struct InboxTabs: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(mail.inboxes) { inbox in
-                        let selected = inbox == mail.open
-                        Button { mail.show(inbox) } label: {
-                            HStack(spacing: 5) {
-                                Text(inbox.name).fontWeight(selected ? .semibold : .regular)
-                                if let unread = mail.unread[inbox.id] {
-                                    Text(unread.formatted()).font(.caption.weight(.medium).monospacedDigit()).opacity(0.75)
-                                }
-                            }
-                            .font(.callout).lineLimit(1).fixedSize()
-                            .foregroundStyle(selected ? Color.ink : Color.secondary)
-                            .padding(.horizontal, 10).frame(height: 26)
-                            .background(selected ? Color.turquoise : Color.primary.opacity(0.05), in: .capsule)
-                            .contentShape(.capsule)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(inbox.name), \(mail.unread[inbox.id] ?? 0) unread")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        InboxTab(name: inbox.name, unread: mail.unread[inbox.id] ?? 0, selected: inbox == mail.open) { mail.show(inbox) }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -281,5 +265,36 @@ private struct InboxTabs: View {
             .onChange(of: mail.open) { _, open in withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(open.id, anchor: .center) } }
         }
         .padding(.bottom, 12)
+    }
+}
+
+private struct InboxTab: View {
+    let name: String
+    let unread: Int
+    let selected: Bool
+    let open: () -> Void
+
+    var body: some View {
+        let ink: Color = selected ? .ink : .secondary
+        let fill: Color = selected ? .turquoise : .primary.opacity(0.05)
+        Button(action: open) {
+            label.foregroundStyle(ink)
+                .padding(.horizontal, 10).frame(height: 26)
+                .background(fill, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name), \(unread) unread")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var label: some View {
+        HStack(spacing: 5) {
+            Text(name).fontWeight(selected ? .semibold : .regular)
+            if unread > 0 {
+                Text(unread.formatted()).font(.caption.weight(.medium).monospacedDigit()).opacity(0.75)
+            }
+        }
+        .font(.callout).lineLimit(1).fixedSize()
     }
 }
