@@ -198,7 +198,9 @@ final class WritingController: ObservableObject {
         case ("7", true), ("&", true): toggle(.number)
         case ("8", true), ("*", true): toggle(.bullet)
         case ("K", false): editLink()
-        case ("V", false): return inQuote && insert(from: .general)
+        case ("V", false):
+            if inQuote { return insert(from: .general) }
+            view?.paste(nil)
         case ("Z", false): undo?.undo()
         case ("Z", true): undo?.redo()
         default: return false
@@ -566,6 +568,13 @@ final class WritingText: NSTextView {
         let selection = selectedRange()
         if selection.length == 0, selection.location == paragraphs.location, !lists(at: selection.location).isEmpty { setLists { $0.dropLast() } }
         else { super.deleteBackward(sender) }
+    }
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { super.readablePasteboardTypes + PastedPicture.dragged }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), NSPasteboard.general.availableType(from: readablePasteboardTypes) != nil { return true }
+        return super.validateUserInterfaceItem(item)
     }
 
     override func paste(_ sender: Any?) { paste(from: .general) }
