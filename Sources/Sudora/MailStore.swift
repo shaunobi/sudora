@@ -469,7 +469,6 @@ enum MailPanel: Identifiable {
         }
         let content = contents[inbox.message.id]
         switch action {
-        case .markRead: return inbox.message.unread && !inbox.message.sent
         case .toggleRead: return !inbox.message.sent
         case .archive: return inbox.canMove(.archive) && (searching || folder?.role != .archive)
         case .delete: return inbox.canMove(.delete)
@@ -606,7 +605,7 @@ enum MailPanel: Identifiable {
         case .returnToAnchor:
             if value.contextAnchorID == nil { endSearch(); return }
             value.returnToAnchor()
-        case .markRead, .toggleRead: value.decide(.toggleRead)
+        case .toggleRead: value.decide(.toggleRead)
         case .archive: value.decide(.archive)
         case .delete: value.decide(.delete)
         case .spam: value.decide(folder?.role == .junk && !searching ? .notSpam : .spam)

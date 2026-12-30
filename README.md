@@ -41,7 +41,7 @@ The main list holds your conversations, newest on top: the inbox, plus threads y
 
 Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 
-Moving through mail never marks it read. Press M to mark a message read. A filled dot means unread, and an outlined dot means read.
+Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read.
 
 The map on the right shows the whole thread, with the part on screen highlighted. Click or drag it to move.
 
@@ -58,7 +58,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. Option pages without leaving the message you’re on. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
-| M · U · Space | Mark read, mark unread or read, tag. |
+| U · Space | Mark read or unread, tag. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
 | ⌘Z | Undo. |
 | $ | Review, then save changes and send waiting messages. |

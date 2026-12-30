@@ -1,0 +1,22 @@
+name: Retry
+on:
+  workflow_run:
+    workflows: [Installer]
+    types: [completed]
+permissions:
+  actions: write
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: repos/${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+    steps:
+      - name: Try again if GitHub had no Mac free
+        run: |
+          started=$(gh api $RUN/jobs --jq '[.jobs[].steps[]?] | length')
+          newest=$(gh api $REPO/commits/main --jq .sha)
+          if [[ $started == 0 && $newest == $SHA ]]; then gh api -X POST $RUN/rerun-failed-jobs; fi
