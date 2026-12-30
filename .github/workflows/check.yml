@@ -8,7 +8,7 @@ defaults:
 jobs:
   check:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 8
     steps:
       - name: Install with the one command
         run: |
@@ -37,9 +37,18 @@ jobs:
           echo "installed $old, newest $new"
           if [[ $old == $new ]]; then echo "No newer version yet"; exit 0; fi
           export SUDORA_HOME=$RUNNER_TEMP/sudora
-          open $app --env SUDORA_HOME=$SUDORA_HOME
+          mark=$(xattr -p com.apple.quarantine $app)
+          xattr -w com.apple.quarantine "01c1;${mark#*;}" $app
+          open $app --env SUDORA_HOME=$SUDORA_HOME &
           for i in {1..150}; do sleep 1; if [[ $(version 2>/dev/null) == $new ]]; then break; fi; done
           pgrep -fl Sudora.app || true
           tail -12 $SUDORA_HOME/updates.log
           [[ $(version) == $new ]]
+          xattr -p com.apple.quarantine $app
+          pkill -x Sudora
+          sleep 3
+          open $app --env SUDORA_HOME=$SUDORA_HOME &
+          sleep 10
+          pgrep -fl Sudora.app
+          test -f $SUDORA_HOME/mail.sqlite
           spctl --assess --type execute -vv $app 2>&1 | grep -v origin
