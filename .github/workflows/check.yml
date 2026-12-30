@@ -1,0 +1,45 @@
+name: Check install
+on:
+  push:
+    branches: [claude/project-thread-74pres]
+defaults:
+  run:
+    shell: zsh -euo pipefail {0}
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Install with the one command
+        run: |
+          app=/Applications/Sudora.app
+          brew --version
+          brew tap
+          brew install --cask shaunobi/tap/sudora
+          brew trust || true
+          plutil -extract CFBundleVersion raw $app/Contents/Info.plist
+          xattr -l $app
+          spctl --assess --type execute -vv $app 2>&1 | grep -v origin
+          codesign --verify --deep --strict $app
+          codesign -d -r- $app 2>&1 | grep designated
+      - name: Update a signed copy to the newest signed version
+        run: |
+          app=/Applications/Sudora.app
+          version() { plutil -extract CFBundleVersion raw $app/Contents/Info.plist }
+          tap=$(brew --repository shaunobi/tap)
+          new=$(version)
+          brew uninstall --cask sudora
+          git -C $tap fetch -q --unshallow || true
+          git -C $tap checkout -q 4249b03 -- Casks/sudora.rb
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask shaunobi/tap/sudora
+          git -C $tap checkout -q HEAD -- Casks/sudora.rb
+          old=$(version)
+          echo "installed $old, newest $new"
+          if [[ $old == $new ]]; then echo "No newer version yet"; exit 0; fi
+          export SUDORA_HOME=$RUNNER_TEMP/sudora
+          open $app --env SUDORA_HOME=$SUDORA_HOME
+          for i in {1..150}; do sleep 1; if [[ $(version 2>/dev/null) == $new ]]; then break; fi; done
+          pgrep -fl Sudora.app || true
+          tail -12 $SUDORA_HOME/updates.log
+          [[ $(version) == $new ]]
+          spctl --assess --type execute -vv $app 2>&1 | grep -v origin
