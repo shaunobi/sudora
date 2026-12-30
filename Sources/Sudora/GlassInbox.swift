@@ -110,7 +110,6 @@ private struct GlassSubject: View {
                 .help(inbox.thread.subject)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
-                icon(.tag, inbox.message.tagged ? "tag.fill" : "tag")
                 icon(.toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
                 Divider().frame(height: 18)
                 Text("\(ordinal) of \(messages.count)")

@@ -465,7 +465,7 @@ enum MailPanel: Identifiable {
         if action == .edit { return openDraft != nil }
         if let draft = inbox.message.draft {
             if action == .delete { return draft == .writing || draft == .waiting && !busy }
-            if [.tag, .reply, .replyAll, .forwardMail].contains(action) { return false }
+            if [.reply, .replyAll, .forwardMail].contains(action) { return false }
         }
         let content = contents[inbox.message.id]
         switch action {
@@ -609,7 +609,6 @@ enum MailPanel: Identifiable {
         case .archive: value.decide(.archive)
         case .delete: value.decide(.delete)
         case .spam: value.decide(folder?.role == .junk && !searching ? .notSpam : .spam)
-        case .tag: value.decide(.tag)
         case .undo: value.decide(.undo)
         default: return
         }

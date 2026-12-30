@@ -20,7 +20,7 @@ enum MailAction: CaseIterable {
     case forward, backward, newest, oldest, upThread, downThread, older, newer, returnToAnchor
     case pageDown, pageUp, jumpDown, jumpUp, down, up, freePageDown, freePageUp
     case listDown, listUp, listPageDown, listPageUp
-    case toggleRead, archive, delete, spam, tag, undo, save
+    case toggleRead, archive, delete, spam, undo, save
     case compose, edit, reply, replyAll, forwardMail
     case images, openAttachment, accept, decline, sender
     case search, folders, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
@@ -72,7 +72,6 @@ enum MailAction: CaseIterable {
         case .archive: Spec(.message, "Archive thread", MailKey("E"))
         case .delete: Spec(.message, "Delete thread or unsent message", MailKey("D"), MailKey("⌫"))
         case .spam: Spec(.message, "Mark thread as spam or not spam", MailKey("!"))
-        case .tag: Spec(.message, "Tag or untag message", MailKey("Space"), MailKey("T"))
         case .undo: Spec(.message, "Undo last change", MailKey("Z", command: true))
         case .images: Spec(.message, "Load images in this message", MailKey("V"))
         case .openAttachment: Spec(.message, "Open first attachment", MailKey("O"))

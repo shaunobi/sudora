@@ -181,7 +181,6 @@ final class ServerTests: XCTestCase {
         let first = try await inbox(database)
         var view = try XCTUnwrap(Inbox(threads: first))
         view.decide(.toggleRead)
-        view.decide(.tag)
         try await database.save(view.take())
         let queued = try await database.changes()
         XCTAssertEqual(queued.map(\.unread), [false])
@@ -193,7 +192,6 @@ final class ServerTests: XCTestCase {
         let threads = try await inbox(database)
         XCTAssertEqual(threads.count, 1)
         XCTAssertEqual(threads[0].messages.count, 2)
-        XCTAssertTrue(threads[0].messages[1].tagged)
         XCTAssertFalse(threads[0].messages[1].queued)
         let left = try await database.changes()
         XCTAssertTrue(left.isEmpty, "Mail read elsewhere needs no change.")
@@ -202,7 +200,6 @@ final class ServerTests: XCTestCase {
         await account.refresh()
         let after = try await inbox(database)
         XCTAssertEqual(after[0].messages.count, 2)
-        XCTAssertTrue(after[0].messages[1].tagged)
         XCTAssertEqual(reports.failures, [])
     }
 

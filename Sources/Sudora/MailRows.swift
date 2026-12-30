@@ -89,9 +89,6 @@ private struct Indicators: View {
         if messages.contains(where: \.hasAttachments) {
             Image(systemName: "paperclip").font(.caption).foregroundStyle(ink).accessibilityLabel("Has attachments")
         }
-        if messages.contains(where: \.tagged) {
-            Image(systemName: "tag.fill").font(.caption).foregroundStyle(ink).accessibilityLabel("Tagged")
-        }
         QueuedMark(messages)
         UnreadDot(unread: messages.contains(where: \.unread), selected: selected)
     }

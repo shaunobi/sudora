@@ -296,14 +296,12 @@ public struct Inbox: Sendable {
             }
             log(.undo, id: id, at: time, before: current, after: message.flags, undoOf: edit.id)
             return output.decisions.last
-        case .tag, .toggleRead:
-            guard action == .tag || !message.sent else { return nil }
-            if action == .toggleRead { landed = false }
+        case .toggleRead:
+            guard !message.sent else { return nil }
+            landed = false
             var after = before
-            if action == .tag { after.tagged.toggle() } else {
-                after.unread.toggle()
-                after.isNew = false
-            }
+            after.unread.toggle()
+            after.isNew = false
             remember(id, [focus])
             setFlags(after, at: focus)
         case .archive, .delete, .spam, .notSpam:

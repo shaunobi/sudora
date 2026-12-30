@@ -58,7 +58,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. Option pages without leaving the message you’re on. |
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
-| U · Space | Mark read or unread, tag. |
+| U | Mark read or unread. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
 | ⌘Z | Undo. |
 | $ | Review, then save changes and send waiting messages. |
@@ -95,7 +95,7 @@ If the server holds several copies of an event, Sudora shows it once. When the c
 
 ## What is stored
 
-Everything is in `~/Library/Application Support/Sudora`. Passwords are in the Keychain. Mail is downloaded in full except attachments, which are fetched when opened. Tags stay on the Mac.
+Everything is in `~/Library/Application Support/Sudora`. Passwords are in the Keychain. Mail is downloaded in full except attachments, which are fetched when opened.
 
 `decisions.jsonl` records what you did with each message, for training a model later: the action, time, status before and after, and scrambled message IDs. It has no text, subjects or addresses, and it’s never uploaded. “Remove account from this Mac” erases all of this.
 

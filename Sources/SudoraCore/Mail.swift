@@ -24,7 +24,6 @@ public struct MailMessage: Identifiable, Equatable, Sendable {
     public struct Flags: Codable, Equatable, Sendable {
         public internal(set) var isNew: Bool
         public internal(set) var unread: Bool
-        public internal(set) var tagged = false
         public internal(set) var move: Move?
     }
 
@@ -44,7 +43,6 @@ public struct MailMessage: Identifiable, Equatable, Sendable {
 
     public var isNew: Bool { flags.isNew }
     public var unread: Bool { flags.unread }
-    public var tagged: Bool { flags.tagged }
     public var move: Move? { flags.move }
     public var queued: Bool { move != nil || unread != unreadOnServer || draft == .waiting }
 

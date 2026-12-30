@@ -44,7 +44,7 @@ public actor MailDatabase {
         CREATE TABLE IF NOT EXISTS contents(id INTEGER PRIMARY KEY, value BLOB);
         CREATE TABLE IF NOT EXISTS links(message TEXT PRIMARY KEY, thread INTEGER);
         CREATE INDEX IF NOT EXISTS link_thread ON links(thread);
-        CREATE TABLE IF NOT EXISTS local(key TEXT PRIMARY KEY, new INTEGER DEFAULT 0, tagged INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS local(key TEXT PRIMARY KEY, new INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS changes(folder INTEGER, key TEXT, unread INTEGER, move TEXT, PRIMARY KEY(folder, key));
         CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, value BLOB, updated REAL);
         CREATE TABLE IF NOT EXISTS people(email TEXT PRIMARY KEY, name TEXT, written INTEGER);
@@ -201,7 +201,7 @@ public actor MailDatabase {
 
     private static let columns = """
     m.key, m.folder, m.name, m.address, m.date, m.preview, m.sent, m.attachments, m.guess, m.unread,
-    COALESCE(l.new,0), COALESCE(l.tagged,0), c.unread, c.move, m.thread, m.subject, f.role
+    COALESCE(l.new,0), c.unread, c.move, m.thread, m.subject, f.role
     """
     private static let joins = """
     messages m JOIN folders f ON f.id=m.folder LEFT JOIN local l ON l.key=m.key
@@ -218,7 +218,7 @@ public actor MailDatabase {
             AND COUNT(DISTINCT s.key)=(SELECT COUNT(*) FROM links WHERE thread=s.thread))
         ORDER BY m.folder=?1 DESC, m.date DESC
         """, folder.id, ![.trash, .junk, .drafts].contains(folder.role), folder.role == .inbox) { row in
-            try Self.message(row, movable: (row.int(1) == folder.id || !row.bool(17)) && ![.trash, .drafts].contains(folder.role))
+            try Self.message(row, movable: (row.int(1) == folder.id || !row.bool(16)) && ![.trash, .drafts].contains(folder.role))
         }
         return Self.group(rows)
     }
@@ -232,7 +232,7 @@ public actor MailDatabase {
             GROUP BY thread ORDER BY MAX(date) DESC LIMIT 200)
         ORDER BY f.role='inbox' DESC, m.date DESC
         """, words.joined(separator: " ")) { row in
-            try Self.message(row, movable: ["inbox", "other", "archive"].contains(row.text(16)))
+            try Self.message(row, movable: ["inbox", "other", "archive"].contains(row.text(15)))
         }
         return Self.group(rows)
     }
@@ -240,13 +240,13 @@ public actor MailDatabase {
     private static func message(_ row: SQLite.Row, movable: Bool) throws -> (thread: Int64, subject: String, message: MailMessage) {
         let guess = row.data(8)
         let unread = row.bool(9)
-        return (row.int(14), row.text(15), MailMessage(
+        return (row.int(13), row.text(14), MailMessage(
             id: row.text(0), folder: row.int(1), name: row.text(2), address: row.text(3),
             date: Date(timeIntervalSince1970: row.double(4)), preview: row.text(5), sent: row.bool(6), movable: movable,
             hasAttachments: row.bool(7), guess: guess.isEmpty ? nil : try JSONDecoder().decode(AppGuess.self, from: guess),
             unreadOnServer: unread,
-            flags: .init(isNew: row.bool(10), unread: row.optionalInt(12).map { $0 != 0 } ?? unread, tagged: row.bool(11),
-                         move: row.optionalText(13).flatMap(Move.init(rawValue:)))))
+            flags: .init(isNew: row.bool(10), unread: row.optionalInt(11).map { $0 != 0 } ?? unread,
+                         move: row.optionalText(12).flatMap(Move.init(rawValue:)))))
     }
 
     private static func group(_ rows: [(thread: Int64, subject: String, message: MailMessage)]) -> [MailThread] {
@@ -293,7 +293,7 @@ public actor MailDatabase {
     public func save(_ output: Inbox.Output) throws {
         try db.transaction {
             for m in output.edited {
-                try db.run("INSERT OR REPLACE INTO local VALUES(?,?,?)", m.id, m.isNew, m.tagged)
+                try db.run("INSERT OR REPLACE INTO local(key, new) VALUES(?,?)", m.id, m.isNew)
                 try db.run("DELETE FROM changes WHERE folder=? AND key=?", m.folder, m.id)
                 if m.queued {
                     try db.run("INSERT INTO changes VALUES(?,?,?,?)", m.folder, m.id,

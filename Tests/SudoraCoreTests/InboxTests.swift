@@ -240,7 +240,7 @@ final class InboxTests: XCTestCase {
     func testRefreshKeepsPlaceAndPicksUpNewMail() throws {
         var inbox = try sample()
         inbox.selectMessage("research-1")
-        inbox.decide(.tag)
+        inbox.decide(.toggleRead)
         var rows = inbox.threads
         let model = rows[0].messages[0]
         let fresh = MailMessage(id: "fresh", folder: 0, name: "Ada", address: "ada@example.com", date: model.date.addingTimeInterval(9),
@@ -260,11 +260,11 @@ final class InboxTests: XCTestCase {
 
     func testDecisionsExcludeRetractedChanges() throws {
         var inbox = try sample()
-        inbox.decide(.tag)
+        inbox.decide(.archive)
         inbox.decide(.undo)
         inbox.decide(.toggleRead)
         let decisions = inbox.take().decisions
-        XCTAssertEqual(decisions.map(\.action), [.tag, .undo, .toggleRead])
+        XCTAssertEqual(decisions.map(\.action), [.archive, .undo, .toggleRead])
         XCTAssertEqual(Decision.actuals(in: decisions).map(\.action), [.toggleRead])
         XCTAssertTrue(inbox.take().decisions.isEmpty)
     }
