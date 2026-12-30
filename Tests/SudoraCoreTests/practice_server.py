@@ -295,6 +295,8 @@ class Calendar(http.server.BaseHTTPRequestHandler):
                                        "<d:current-user-principal><d:href>/remote.php/dav/principals/users/robin/</d:href></d:current-user-principal>"
                                        % (name.title(), kind, len(history)))
         if self.path.startswith("/google/dav/"):
+            if "--no-list" in sys.argv and self.headers["Depth"] == "1":
+                return self.answer(500)
             files = [(path, "<d:getetag>&quot;%d&quot;</d:getetag>" % tag) for path, (tag, _) in events.items() if path.startswith(self.path)]
             whole = (self.path, "<d:sync-token>http://127.0.0.1/sync/%d</d:sync-token>" % len(history))
             return self.multi([whole] + (files if self.headers["Depth"] == "1" else []))
@@ -315,6 +317,8 @@ class Calendar(http.server.BaseHTTPRequestHandler):
 
     def do_REPORT(self):
         if self.allowed():
+            if "--no-dates" in sys.argv and "<c:time-range" in self.text:
+                return self.answer(500)
             if "sync-collection" in self.text:
                 since = int(re.search(r"sync/(\d+)<", self.text).group(1))
                 paths = {path for path in history[since:] if path.startswith(self.path)}
@@ -327,7 +331,7 @@ class Calendar(http.server.BaseHTTPRequestHandler):
             self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag><d:getlastmodified>%s</d:getlastmodified><cal:calendar-data>%s</cal:calendar-data>"
                          % (tag, time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(1.79e9 + tag * 86400)), escape(text)))
                         for path, (tag, text) in events.items() if path.startswith(self.path)
-                        and ("UID:" + wanted.group(1) in text if wanted else path in listed)])
+                        and ("UID:" + wanted.group(1) in text if wanted else path in listed or "<c:time-range" in self.text)])
 
     def do_PUT(self):
         if self.allowed():

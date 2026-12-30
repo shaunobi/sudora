@@ -396,6 +396,23 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(review.isEmpty)
     }
 
+    func testEventsAroundTodayArriveFirst() async throws {
+        for (flag, fails) in [("--no-list", true), ("--no-dates", false)] {
+            let server = try PracticeServer(flag)
+            let (connection, google, _) = try await google(server)
+            let settings = try await connection.googleAccount(), calendar = google.events("robin@mail.example")
+            try await connection.put(Meeting(soon(), own: Address(email: "robin@mail.example")).text, at: calendar.appendingPathComponent("one.ics"), tag: nil)
+            let account = try CalendarAccount(directory: nil)
+            try await account.add(settings, server: connection)
+            do {
+                _ = try await account.refresh(only: settings.id)
+                XCTAssertFalse(fails, "The failure was never mentioned.")
+            } catch { XCTAssertTrue(fails, error.localizedDescription) }
+            let shown = try await account.occurrences(in: ahead)
+            XCTAssertEqual(shown.map(\.calendar), [calendar], flag)
+        }
+    }
+
     func testOneBrokenAccountDoesNotStopTheOther() async throws {
         let server = try PracticeServer("--work")
         let (account, _, _, _) = try await account(server)

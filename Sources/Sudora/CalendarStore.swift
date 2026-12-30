@@ -48,6 +48,9 @@ import UserNotifications
     @Published private(set) var updates: [CalendarUpdate] = []
     @Published private(set) var results: [Occurrence]?
     @Published private(set) var others: [CalendarSettings] = []
+    @Published private(set) var arriving: Set<String> = []
+    @Published private(set) var downloading = false
+    @Published private(set) var failures: [String: String] = [:]
     @Published private(set) var me: Set<String> = []
     @Published private(set) var queued = 0
     @Published private(set) var canUndo = false
@@ -73,6 +76,7 @@ import UserNotifications
     private var afterPanel: (@MainActor () -> Void)?
     private var place: (id: String, offset: CGFloat)?
     private var signIn: ASWebAuthenticationSession?
+    private var shownProgress = Date.distantPast
 
     init(mail: MailStore) {
         self.mail = mail
@@ -89,6 +93,10 @@ import UserNotifications
 
     var isModal: Bool { panel != nil || mail.panel != nil }
     var writable: [CalendarInfo] { calendars.filter(\.writable) }
+    var waiting: [CalendarSettings] {
+        guard connected else { return [] }
+        return ((settings.map { [$0] } ?? []) + others).filter { one in !calendars.contains { $0.account == one.id } }
+    }
     var home: URL? { writable.first { $0.url == settings?.calendar }?.url ?? writable.first?.url }
 
     private func follow() async {
@@ -102,6 +110,7 @@ import UserNotifications
             let calendar = mail.calendar
             if calendar == nil, mail.phase == .setup, mail.settings == nil, mail.problem == nil, try await account.hasMain || !own.email.isEmpty {
                 polling?.cancel()
+                polling = nil
                 for other in try await account.accounts() { Keychain.delete(service: "calendar", account: other.id) }
                 try await account.erase()
                 (settings, connected, selection, editing, update, others, own) = (nil, false, nil, nil, nil, [], Address(email: ""))
@@ -151,6 +160,8 @@ import UserNotifications
         try await add(server.googleAccount(), secret: session.refresh, server)
     }
 
+    func cancelSignIn() { signIn?.cancel() }
+
     private func add(_ new: CalendarSettings, secret: String, _ server: CalendarServer) async throws {
         guard let account else { return }
         try Keychain.save(secret, service: "calendar", account: new.id)
@@ -158,7 +169,39 @@ import UserNotifications
         (others, me) = (try await account.accounts(), await account.me)
         connected = true
         panel = nil
-        poll()
+        Task {
+            await load(new)
+            if polling == nil { poll() }
+        }
+    }
+
+    func load(_ new: CalendarSettings) async {
+        guard let account, arriving.insert(new.id).inserted else { return }
+        failures[new.id] = nil
+        status = "Loading calendars for \(new.user)…"
+        do {
+            _ = try await account.refresh(only: new.id, progress: progress)
+            me = await account.me
+            status = ""
+        } catch is CancellationError {} catch {
+            status = ""
+            failures[new.id] = error.localizedDescription
+            problem = "The calendars for \(new.user) couldn’t be loaded. \(error.localizedDescription)"
+        }
+        arriving.remove(new.id)
+        downloading = false
+        reload()
+    }
+
+    private func note(_ text: String) {
+        (status, downloading) = (text, true)
+        guard shownProgress.timeIntervalSinceNow < -1.5 else { return }
+        shownProgress = .now
+        reload()
+    }
+
+    private var progress: @Sendable (String) -> Void {
+        { [weak self] text in Task { @MainActor in self?.note(text) } }
     }
 
     func disconnect(_ other: CalendarSettings) {
@@ -171,8 +214,10 @@ import UserNotifications
     }
 
     private func poll() {
-        polling?.cancel()
+        let old = polling
+        old?.cancel()
         polling = Task {
+            await old?.value
             while !Task.isCancelled {
                 await refresh()
                 await readMail()
@@ -185,11 +230,15 @@ import UserNotifications
         guard let account, connected else { return }
         if loaded.isEmpty { status = "Checking the calendar…" }
         do {
-            let changed = try await account.refresh { text in Task { @MainActor [weak self] in self?.status = text } }
+            let changed = try await account.refresh(progress: progress)
             (own, me) = (await account.address(), await account.me)
-            status = ""
+            if arriving.isEmpty { (status, downloading, failures) = ("", false, [:]) }
             if changed || calendars.isEmpty { reload() }
-        } catch is CancellationError {} catch { status = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled, arriving.isEmpty else { return }
+            (status, downloading) = (error.localizedDescription, false)
+            for one in waiting { failures[one.id] = error.localizedDescription }
+        }
     }
 
     private func readMail() async {

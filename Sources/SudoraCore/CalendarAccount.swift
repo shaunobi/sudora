@@ -29,7 +29,7 @@ public actor CalendarAccount {
     private var lines: [Line] = []
     private var own = Address(email: "")
     private var history: [Step] = []
-    private var refreshing = false
+    private var refreshing: Set<String> = []
 
     public init(directory: URL?) throws { db = try CalendarDatabase(directory: directory) }
 
@@ -106,14 +106,13 @@ public actor CalendarAccount {
         return !found.found.isEmpty
     }
 
-    public func refresh(progress: @Sendable (String) -> Void = { _ in }) async throws -> Bool {
-        guard !refreshing else { return false }
-        refreshing = true
-        defer { refreshing = false }
+    public func refresh(only account: String? = nil, progress: @Sendable (String) -> Void = { _ in }) async throws -> Bool {
         var changed = false, problem: (any Error)?
-        for (place, line) in lines.enumerated() {
+        for (place, line) in lines.enumerated() where account == nil || line.settings.id == account {
+            guard refreshing.insert(line.settings.id).inserted else { continue }
+            defer { refreshing.remove(line.settings.id) }
             do { if try await refresh(line, at: place, progress) { changed = true } } catch is CancellationError { throw CancellationError() } catch {
-                problem = problem ?? (lines.count > 1 ? MailError.refused("\(line.settings.user): \(error.localizedDescription)") : error)
+                problem = problem ?? (lines.count > 1 && account == nil ? MailError.refused("\(line.settings.user): \(error.localizedDescription)") : error)
             }
         }
         if !changed, let problem { throw problem }
@@ -132,6 +131,16 @@ public actor CalendarAccount {
         let old = try await db.calendars().filter { $0.account == line.settings.id }
         try await db.setCalendars(overview.calendars, account: line.settings.id, at: place)
         var changed = old.map(\.url) != overview.calendars.map(\.url)
+        if changed { progress("Loading \(overview.calendars.count.formatted()) calendars…") }
+        for calendar in overview.calendars where try await db.synced(calendar.url) == nil {
+            guard try await db.tags(in: calendar.url).isEmpty else { continue }
+            let near = (try? await server.files(in: calendar.url, during: Date.now.addingTimeInterval(-21 * 86400)..<Date.now.addingTimeInterval(45 * 86400))) ?? []
+            try Task.checkCancellation()
+            guard !near.isEmpty else { continue }
+            try await store(near, in: calendar.url, for: line)
+            changed = true
+            progress("Loading \(calendar.name)…")
+        }
         for calendar in overview.calendars {
             let synced = try await db.synced(calendar.url)
             if let tag = calendar.tag, synced == tag { continue }
@@ -140,15 +149,26 @@ public actor CalendarAccount {
             let gone = found.complete ? known.keys.filter { found.changed[$0] == nil } : found.removed
             try await db.remove(Array(gone))
             let wanted = found.changed.filter { known[$0.key] != $0.value }.map(\.key).sorted { $0.absoluteString < $1.absoluteString }
-            for start in stride(from: 0, to: wanted.count, by: 100) {
-                if wanted.count > 100 { progress("Downloading \(calendar.name): \(start.formatted()) of \(wanted.count.formatted())") }
-                let copies = try await server.files(Array(wanted[start..<min(start + 100, wanted.count)]), in: calendar.url)
-                try await db.store(copies, in: calendar.url, own: me)
+            var parts = stride(from: 0, to: wanted.count, by: 100).map { Array(wanted[$0..<min($0 + 100, wanted.count)]) }.makeIterator(), done = 0
+            try await withThrowingTaskGroup(of: (Int, [CalendarServer.Copy]).self) { group in
+                func begin() { if let part = parts.next() { group.addTask { (part.count, try await server.files(part, in: calendar.url)) } } }
+                for _ in 0..<4 { begin() }
+                while let (count, copies) = try await group.next() {
+                    try await store(copies, in: calendar.url, for: line)
+                    done += count
+                    if wanted.count > 100 { progress("Downloading \(calendar.name): \(done.formatted()) of \(wanted.count.formatted())") }
+                    begin()
+                }
             }
             try await db.finish(calendar.url, tag: calendar.tag)
             changed = changed || !wanted.isEmpty || !gone.isEmpty
         }
         return changed
+    }
+
+    private func store(_ copies: [CalendarServer.Copy], in calendar: URL, for line: Line) async throws {
+        guard lines.contains(where: { $0.settings.id == line.settings.id }) else { throw CancellationError() }
+        try await db.store(copies, in: calendar, own: me)
     }
 
     private func best(_ entries: [CalendarDatabase.Entry], _ calendars: [URL: CalendarInfo]) -> (entry: CalendarDatabase.Entry, meeting: Meeting)? {

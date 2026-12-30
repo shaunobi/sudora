@@ -90,7 +90,7 @@ struct CalendarScreen: View {
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         ToolbarItem(placement: .automatic) {
-            if !calendar.status.isEmpty {
+            if !calendar.status.isEmpty, !calendar.downloading {
                 Text(calendar.status).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 300).padding(.horizontal, 9).help(calendar.status)
             }
         }
@@ -182,12 +182,12 @@ struct CalendarScreen: View {
             VStack(alignment: .leading, spacing: 20) {
                 SmallMonth(calendar: calendar)
                 if !calendar.updates.isEmpty { updates }
-                if !calendar.calendars.isEmpty {
+                if !calendar.calendars.isEmpty || !calendar.waiting.isEmpty {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Calendars").font(.headline)
                         ForEach(calendar.calendars) { info in
                             if !calendar.others.isEmpty, info.account != calendar.calendars.prefix(while: { $0.id != info.id }).last?.account {
-                                Text(calendar.others.first { $0.id == info.account }?.user ?? calendar.mail.calendar?.user ?? "").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                                account(calendar.others.first { $0.id == info.account }?.user ?? calendar.mail.calendar?.user ?? "")
                             }
                             Button { calendar.toggle(info) } label: {
                                 HStack(spacing: 8) {
@@ -201,12 +201,31 @@ struct CalendarScreen: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("\(info.name), \(info.visible ? "shown" : "hidden")")
                         }
+                        ForEach(calendar.waiting, id: \.id) { other in
+                            if !calendar.others.isEmpty { account(other.user) }
+                            if let failure = calendar.failures[other.id] {
+                                Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).fixedSize(horizontal: false, vertical: true)
+                                Button("Try again") { Task { await calendar.load(other) } }.buttonStyle(.link).font(.callout)
+                            } else { loading("Loading calendars…") }
+                        }
+                        if calendar.downloading, calendar.waiting.isEmpty { loading(calendar.status).padding(.top, 4) }
                     }
                 }
             }
             .padding(17)
         }
         .scrollIndicators(.never)
+    }
+
+    private func account(_ user: String) -> some View {
+        Text(user).font(.caption).foregroundStyle(.secondary).lineLimit(1).padding(.top, 4)
+    }
+
+    private func loading(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            ProgressView().controlSize(.mini)
+            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var updates: some View {

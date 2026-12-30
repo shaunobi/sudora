@@ -186,11 +186,13 @@ struct ConnectCalendar: View {
     @State private var chosen: CalendarServer.Found?
     @State private var working = false
     @State private var problem: String?
+    @State private var task: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Connect a calendar account").font(.title2.bold())
-            Button { run { try await calendar.connectGoogle() } } label: { Text("Sign in with Google").frame(maxWidth: .infinity) }.controlSize(.large)
+            Button { run { try await calendar.connectGoogle() } } label: { Text("Sign in with Google").frame(maxWidth: .infinity) }.controlSize(.large).disabled(working)
+            if working, found.isEmpty, address.isEmpty { Text("Finish signing in on Google’s page.").foregroundStyle(.secondary) }
             Text("Google hasn’t reviewed Sudora yet, so it may show a warning first. Choose Advanced, then continue to Sudora. [Privacy policy](https://sudora.app/privacy)")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Or connect ownCloud, Nextcloud or another CalDAV server:")
@@ -202,16 +204,16 @@ struct ConnectCalendar: View {
                     Picker("New events go on", selection: $chosen) { ForEach(found) { Text($0.name).tag(Optional($0)) } }
                 }
             }
+            .disabled(working)
             if let problem { Text(problem).foregroundStyle(Color.rose) }
             HStack {
                 if working { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { if working { task?.cancel(); calendar.cancelSignIn() }; calendar.panel = nil }.keyboardShortcut(.cancelAction)
                 Button(found.isEmpty ? "Find calendars" : "Connect", action: next).keyboardShortcut(.defaultAction)
-                    .disabled(address.isEmpty || user.isEmpty || password.isEmpty)
+                    .disabled(working || address.isEmpty || user.isEmpty || password.isEmpty)
             }
         }
-        .disabled(working)
         .padding(24).frame(width: 480)
         .onChange(of: address + user + password) { found = [] }
     }
@@ -227,7 +229,7 @@ struct ConnectCalendar: View {
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
         (working, problem) = (true, nil)
-        Task {
+        task = Task {
             do { try await work() } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 problem = "Google sign-in was closed. If Google blocked access, Sudora may have reached the 100 people Google allows before its review."
             } catch { problem = error.localizedDescription }

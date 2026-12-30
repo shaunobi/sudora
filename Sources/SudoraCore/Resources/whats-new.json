@@ -4,7 +4,7 @@
     "notes": [
       {
         "title": "Google Calendar",
-        "text": "Connect a Google calendar beside your others: open the calendar with ⌘2, press ⌘K and choose “Connect a calendar account…”. Google hasn’t reviewed Sudora yet, so it may show a warning when you sign in."
+        "text": "Connect a Google calendar beside your others: open the calendar with ⌘2, press ⌘K and choose “Connect a calendar account…”. Google hasn’t reviewed Sudora yet, so it may show a warning when you sign in. The list on the left shows what’s still downloading, and events around today come first."
       },
       {
         "title": "Nothing in Unread is jumped over",

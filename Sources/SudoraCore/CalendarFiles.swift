@@ -97,10 +97,20 @@ extension CalendarServer {
             return (changed, removed, false)
         }
         var changed: [URL: String] = [:]
-        for item in try await find("<d:getetag/><d:resourcetype/>", at: calendar, depth: "1") where item.href.path != calendar.path {
+        for item in try await find("<d:getetag/><d:resourcetype/>", at: calendar, depth: "1", required: true) where item.href.path != calendar.path {
             if let tag = try Self.text("getetag", in: item.node) { changed[item.href] = tag }
         }
         return (changed, [], true)
+    }
+
+    func files(in calendar: URL, during range: Range<Date>) async throws -> [Copy] {
+        let ends = [range.lowerBound, range.upperBound].map { EventTime($0, zone: .gmt).value() }
+        let (data, response) = try await request("REPORT", calendar, depth: "1", body: """
+        <?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+        <d:prop><d:getetag/><d:getlastmodified/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+        <c:time-range start="\(ends[0])" end="\(ends[1])"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>
+        """)
+        return response.statusCode == 207 ? try Self.copies(data, relativeTo: calendar) : []
     }
 
     func files(_ urls: [URL], in calendar: URL) async throws -> [Copy] {

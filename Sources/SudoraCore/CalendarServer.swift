@@ -80,12 +80,15 @@ public struct CalendarServer: Sendable {
         URL(string: url.absoluteString.replacing("/remote.php/caldav", with: "/remote.php/dav", maxReplacements: 1)) ?? url
     }
 
-    func find(_ properties: String, at url: URL, depth: String = "0") async throws -> [(href: URL, node: XMLElement)] {
+    func find(_ properties: String, at url: URL, depth: String = "0", required: Bool = false) async throws -> [(href: URL, node: XMLElement)] {
         let body = """
         <?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>\(properties)</d:prop></d:propfind>
         """
         let (data, response) = try await request("PROPFIND", url, depth: depth, body: body)
-        guard response.statusCode == 207 else { return [] }
+        guard response.statusCode == 207 else {
+            if required { throw MailError.refused("The calendar couldn’t be read (\(response.statusCode)).") }
+            return []
+        }
         return try Self.responses(data, relativeTo: response.url ?? url)
     }
 
