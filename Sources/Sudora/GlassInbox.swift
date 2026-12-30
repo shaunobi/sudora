@@ -111,7 +111,7 @@ private struct GlassSubject: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 icon(.tag, inbox.message.tagged ? "tag.fill" : "tag")
-                icon(inbox.message.unread ? .markRead : .toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
+                icon(.toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
                 Divider().frame(height: 18)
                 Text("\(ordinal) of \(messages.count)")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
@@ -217,7 +217,7 @@ private struct GlassActions: View {
         HStack(spacing: 9) {
             button(.archive, inbox.thread.move == .archive ? "Keep in folder" : "Archive", "archivebox")
             button(.delete, inbox.thread.move == .delete ? "Don’t delete" : "Delete", "trash")
-            button(inbox.message.unread ? .markRead : .toggleRead, inbox.message.unread ? "Mark read" : "Mark unread",
+            button(.toggleRead, inbox.message.unread ? "Mark read" : "Mark unread",
                    inbox.message.unread ? "envelope.open" : "envelope.badge")
             Button { mail.perform(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 .buttonStyle(.glassProminent)
