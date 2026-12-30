@@ -21,10 +21,10 @@ public struct QuotedText: Equatable, Sendable {
 
     public static func find(newestFirst contents: [MessageContent]) -> [QuotedText?] {
         guard contents.count > 1 else { return contents.map { _ in nil } }
-        let read = contents.map { content in
+        let sources = contents.map { content in
             (content.html.map(read(html:)).map { [$0] } ?? []) + [read(text: content.text)]
         }
-        return contents.indices.map { i in find(in: contents[i], read[i][0], quoting: read[(i + 1)...]) }
+        return contents.indices.map { i in find(in: contents[i], sources[i][0], quoting: sources[(i + 1)...]) }
     }
 
     static func find(in content: MessageContent, quoting older: [MessageContent]) -> QuotedText? {
@@ -35,13 +35,13 @@ public struct QuotedText: Equatable, Sendable {
         let source = content.html ?? content.text
         for original in older {
             for theirs in original {
-                guard let range = range(of: theirs, in: mine) else { continue }
+                guard let place = range(of: theirs, in: mine) else { continue }
                 func edge(_ i: Int) -> String.Index {
                     guard mine.words.indices.contains(i) else { return source.endIndex }
                     let before = source[..<mine.words[i].start]
                     return before.lastIndex { content.html == nil ? $0.isNewline : $0 == ">" }.map(source.index(after:)) ?? source.startIndex
                 }
-                let quote = edge(range.lowerBound)..<edge(range.upperBound)
+                let quote = edge(place.lowerBound)..<edge(place.upperBound)
                 guard mine.pictures.count(where: quote.contains) <= theirs.pictures.count,
                       mine.struck.count(where: quote.contains) <= theirs.struck.count else { continue }
                 return QuotedText(before: String(source[..<quote.lowerBound]), quote: String(source[quote]), after: String(source[quote.upperBound...]))
@@ -58,9 +58,9 @@ public struct QuotedText: Equatable, Sendable {
             let end = place + count
             guard zip(words[place..<end], quoted).allSatisfy({ $0.text == $1.text }),
                   count == quoted.count || count >= 8, end == words.count || words[end].startsLine else { continue }
-            let heading = heading(before: place, in: words)
-            let start = heading ?? place
-            if heading == nil, !words[place].startsLine || words[place].depth == 0 && count < 8 { continue }
+            let title = heading(before: place, in: words)
+            let start = title ?? place
+            if title == nil, !words[place].startsLine || words[place].depth == 0 && count < 8 { continue }
             if words[..<start].allSatisfy({ $0.depth == 0 }), !hasHeading(words[..<start]) { return start..<end }
         }
         return nil
