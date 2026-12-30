@@ -75,7 +75,7 @@ enum MailPanel: Identifiable {
     private var account: MailAccount?
     private var sample: [MailThread] = []
     private var anchor: (reader: CGFloat, list: CGFloat)?
-    private var queuedCommand: MailAction?
+    private var afterPanel: (() -> Void)?
     private var edits = 0
     private var source = 0
     private var reloading = false
@@ -479,7 +479,7 @@ enum MailPanel: Identifiable {
 
     func choose(_ action: MailAction) {
         guard enabled(action) else { return }
-        queuedCommand = action
+        afterPanel = { self.perform(action) }
         panel = nil
     }
 
@@ -490,9 +490,9 @@ enum MailPanel: Identifiable {
     }
 
     func didDismissPanel() {
-        guard let action = queuedCommand else { return }
-        queuedCommand = nil
-        perform(action)
+        guard let act = afterPanel else { return }
+        afterPanel = nil
+        DispatchQueue.main.async(execute: act)
     }
 
     private func update(_ value: Inbox, atBottom: Bool = false, reveal: Bool = false) {
@@ -736,6 +736,11 @@ enum MailPanel: Identifiable {
     }
 
     func write(_ draft: Draft) {
+        if panel != nil {
+            afterPanel = { self.write(draft) }
+            panel = nil
+            return
+        }
         settle()
         var draft = draft
         guard [.writing, .waiting].contains(draft.status), !busy || draft.status == .writing else { return }
@@ -744,7 +749,6 @@ enum MailPanel: Identifiable {
             draft.state = .writing
             keep(draft)
         }
-        panel = nil
         if let message = inbox?.message, message.draft == nil { cameFrom = message.id }
         if draft.answer == nil { editing = draft.id }
         let key = draft.key(own: own.email)
