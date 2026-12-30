@@ -149,9 +149,11 @@ struct InboxScreen: View {
             }
             .animation(.easeOut(duration: 0.3), value: mail.arrived)
             .padding(.horizontal, 17).frame(height: 74)
+            if mail.inboxes.count > 1 { InboxTabs(mail: mail) }
             Divider()
             if let inbox { ThreadList(inbox: inbox, mail: mail) } else {
                 Text(mail.searching ? mail.query.isEmpty ? "Type to search. Return moves to the results." : "No messages"
+                     : mail.open != .all ? "Nothing here. Press Tab for the next inbox."
                      : mail.unreadOnly ? "Nothing unread. Press ⌥R to read through all your mail." : "No messages")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(24)
                     .frame(maxHeight: .infinity)
@@ -187,6 +189,7 @@ struct InboxScreen: View {
             } else {
             if mail.canPerform(.edit) { hint("↩", "Edit draft") }
             hint("K J", inbox?.contextAnchorID != nil ? "In thread" : "Messages")
+            if mail.inboxes.count > 1 { hint("Tab", "Next inbox") }
             hint("U", "Read or unread")
             hint("E", "Archive")
             hint("D", "Delete")
@@ -238,5 +241,42 @@ struct InboxScreen: View {
         }
         .padding(24)
         .frame(width: 435)
+    }
+}
+
+@MainActor
+private struct InboxTabs: View {
+    @ObservedObject var mail: MailStore
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(mail.inboxes) { inbox in
+                        let selected = inbox == mail.open
+                        Button { mail.show(inbox) } label: {
+                            HStack(spacing: 5) {
+                                Text(inbox.name).fontWeight(selected ? .semibold : .regular)
+                                if let unread = mail.unread[inbox.id] {
+                                    Text(unread.formatted()).font(.caption.weight(.medium).monospacedDigit()).opacity(0.75)
+                                }
+                            }
+                            .font(.callout).lineLimit(1).fixedSize()
+                            .foregroundStyle(selected ? Color.ink : Color.secondary)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(selected ? Color.turquoise : Color.primary.opacity(0.05), in: .capsule)
+                            .contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(inbox.name), \(mail.unread[inbox.id] ?? 0) unread")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+            .scrollIndicators(.never)
+            .onChange(of: mail.open) { _, open in withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(open.id, anchor: .center) } }
+        }
+        .padding(.bottom, 12)
     }
 }

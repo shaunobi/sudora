@@ -11,12 +11,14 @@ struct Arrival: Sendable {
     var sent = false
     var preview = ""
     var guess: AppGuess?
+    var sender = Sender.person
     var content = MessageContent()
 }
 
 public actor MailDatabase {
     private let db: SQLite
     private let journal: URL?
+    private var companies: [String: String] = [:]
 
     public init(directory: URL?) throws {
         if let directory {
@@ -48,8 +50,17 @@ public actor MailDatabase {
         CREATE TABLE IF NOT EXISTS changes(folder INTEGER, key TEXT, unread INTEGER, move TEXT, PRIMARY KEY(folder, key));
         CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, value BLOB, updated REAL);
         CREATE TABLE IF NOT EXISTS people(email TEXT PRIMARY KEY, name TEXT, written INTEGER);
+        CREATE TABLE IF NOT EXISTS parties(message INTEGER, domain TEXT, sender INTEGER);
+        CREATE INDEX IF NOT EXISTS party_message ON parties(message);
+        CREATE INDEX IF NOT EXISTS party_domain ON parties(domain);
         CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(subject, people, body, content='', contentless_delete=1);
         """)
+        if try db.rows("SELECT 1 FROM pragma_table_info('messages') WHERE name='kind'", map: { $0.int(0) }).isEmpty {
+            try db.script("ALTER TABLE messages ADD COLUMN kind INTEGER")
+            if try db.rows("SELECT 1 FROM messages LIMIT 1", map: { $0.int(0) }).isEmpty {
+                try db.run("INSERT INTO meta VALUES('sorting',?)", JSONEncoder().encode(Self.rules))
+            }
+        }
     }
 
     public func value<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T? {
@@ -62,10 +73,12 @@ public actor MailDatabase {
 
     public func erase() throws {
         try db.transaction {
-            for table in ["meta", "folders", "messages", "contents", "links", "local", "changes", "drafts", "people", "search"] {
+            for table in ["meta", "folders", "messages", "contents", "links", "local", "changes", "drafts", "people", "parties", "search"] {
                 try db.run("DELETE FROM \(table)")
             }
         }
+        companies = [:]
+        try set("sorting", Self.rules)
         try db.script("VACUUM")
     }
 
@@ -115,6 +128,7 @@ public actor MailDatabase {
     private func clear(_ folder: Int64) throws {
         try db.run("DELETE FROM search WHERE rowid IN (SELECT id FROM messages WHERE folder=?)", folder)
         try db.run("DELETE FROM contents WHERE id IN (SELECT id FROM messages WHERE folder=?)", folder)
+        try db.run("DELETE FROM parties WHERE message IN (SELECT id FROM messages WHERE folder=?)", folder)
         try db.run("DELETE FROM messages WHERE folder=?", folder)
     }
 
@@ -152,6 +166,7 @@ public actor MailDatabase {
     private func remove(_ id: Int64) throws {
         try db.run("DELETE FROM search WHERE rowid=?", id)
         try db.run("DELETE FROM contents WHERE id=?", id)
+        try db.run("DELETE FROM parties WHERE message=?", id)
         try db.run("DELETE FROM messages WHERE id=?", id)
     }
 
@@ -167,6 +182,7 @@ public actor MailDatabase {
                     a.sent, a.unread, a.deleted, a.preview, !a.content.attachments.isEmpty, a.guess.map(encoder.encode))
                 let id = db.lastID
                 try db.run("INSERT OR REPLACE INTO contents VALUES(?,?)", id, encoder.encode(a.content))
+                try sort(id, a.address, a.content, a.sender)
                 let people = ([Address(name: a.name, email: a.address)] + a.content.to + a.content.cc)
                 try db.run("INSERT OR REPLACE INTO search(rowid, subject, people, body) VALUES(?,?,?,?)",
                            id, a.content.subject, people.map(\.full).joined(separator: " "), a.content.text)
@@ -181,6 +197,93 @@ public actor MailDatabase {
                 }
             }
         }
+    }
+
+    private func sort(_ id: Int64, _ address: String, _ content: MessageContent, _ sender: Sender) throws {
+        try db.run("UPDATE messages SET kind=? WHERE id=?", sender.rawValue, id)
+        try db.run("DELETE FROM parties WHERE message=?", id)
+        let from = Company.domain(address)
+        for domain in Set((content.to + content.cc).map { Company.domain($0.email) }).union([from]) {
+            try db.run("INSERT INTO parties VALUES(?,?,?)", id, domain, domain == from)
+        }
+    }
+
+    private static let rules = 1
+
+    public func sortSavedMail() async throws {
+        if try value("sorting", as: Int.self) != Self.rules {
+            try db.run("UPDATE messages SET kind=NULL")
+            try set("sorting", Self.rules)
+        }
+        while true {
+            let batch = try db.rows("""
+            SELECT m.id, m.address, c.value FROM messages m JOIN contents c ON c.id=m.id WHERE m.kind IS NULL ORDER BY m.id DESC LIMIT 500
+            """) { try ($0.int(0), $0.text(1), JSONDecoder().decode(MessageContent.self, from: $0.data(2))) }
+            guard !batch.isEmpty else { return }
+            try db.transaction {
+                for (id, address, content) in batch {
+                    try sort(id, address, content, Sender.classify(address, content))
+                }
+            }
+            await Task.yield()
+        }
+    }
+
+    public func sorting(own: String, now: Date = .now) throws -> Sorting {
+        var sorting = Sorting()
+        guard try value("sorting", as: Int.self) == Self.rules,
+              try db.rows("SELECT 1 FROM messages WHERE kind IS NULL LIMIT 1", map: { $0.int(0) }).isEmpty else { return sorting }
+        let ownDomain = Company.domain(own)
+        let familiar = """
+        senders AS (SELECT lower(address) address, COUNT(*) received FROM messages WHERE sent=0 GROUP BY 1),
+            familiar AS MATERIALIZED (SELECT email FROM people JOIN senders ON address=email WHERE written>0 AND written*10>=received),
+            unanswered AS MATERIALIZED (SELECT address FROM senders WHERE received>=10 AND address NOT IN (SELECT email FROM familiar))
+        """
+        let known = "lower(m.address) IN (SELECT email FROM familiar)"
+        let clients = try db.rows("""
+        WITH \(familiar), mail AS MATERIALIZED (SELECT p.domain, p.sender, m.id, m.thread, m.date, m.sent, m.kind=0 OR \(known) AS person
+                FROM parties p JOIN messages m ON m.id=p.message
+                WHERE m.deleted=0 AND m.date>?1),
+            written AS (SELECT domain, MAX(date) last FROM mail WHERE sent=1 GROUP BY domain
+                HAVING COUNT(DISTINCT id)>=4 AND COUNT(DISTINCT CAST(date/2629800 AS INTEGER))>=2),
+            received AS (SELECT domain, MAX(date) last FROM mail WHERE sent=0 AND sender=1 GROUP BY domain HAVING AVG(person)>0.5),
+            answered AS (SELECT domain, COUNT(*) threads FROM (SELECT domain FROM mail GROUP BY domain, thread
+                HAVING MAX(sent)=1 AND MAX(sent=0 AND sender=1)=1) GROUP BY domain)
+        SELECT domain FROM written JOIN received USING(domain) JOIN answered USING(domain)
+        WHERE MAX(written.last, received.last)>?2 AND threads>=2
+        """, now.timeIntervalSince1970 - 730 * 86400, now.timeIntervalSince1970 - 60 * 86400) { $0.text(0) }
+            .filter { $0 != ownDomain && !Company.personal.contains($0) }
+        if companies.isEmpty { companies = try value("companies") ?? [:] }
+        let unnamed = clients.filter { companies[$0] == nil }
+        for domain in unnamed {
+            companies[domain] = Company.name(domain, in: try db.rows("""
+            SELECT m.subject, c.value FROM parties p JOIN messages m ON m.id=p.message JOIN contents c ON c.id=m.id
+            WHERE p.domain=? AND p.sender=1 AND m.sent=0 ORDER BY m.date DESC LIMIT 200
+            """, domain) { try $0.text(0) + "\n" + JSONDecoder().decode(MessageContent.self, from: $0.data(1)).text })
+        }
+        if !unnamed.isEmpty { try set("companies", companies) }
+        let active = Set(clients)
+        for (thread, domain) in try db.rows("""
+        WITH \(familiar) SELECT DISTINCT m.thread, p.domain FROM parties p JOIN messages m ON m.id=p.message JOIN folders f ON f.id=m.folder
+        WHERE m.deleted=0 AND f.role IN ('inbox','sent') AND (m.sent=1 OR m.kind!=1 OR \(known))
+        """, map: { (String($0.int(0)), $0.text(1)) }) where active.contains(domain) {
+            sorting.places[thread, default: []].insert(domain)
+        }
+        for row in try db.rows("""
+        WITH \(familiar) SELECT m.thread, MAX(m.sent), MAX(m.sent=0 AND m.kind=0), MAX(m.sent=0 AND m.kind!=2 AND \(known)),
+            MAX(m.kind=1),
+            MAX(m.kind=2 OR m.sent=0 AND lower(m.address) IN (SELECT address FROM unanswered)), MIN(m.sent)
+        FROM messages m JOIN folders f ON f.id=m.folder WHERE m.deleted=0 AND f.role IN ('inbox','sent') GROUP BY m.thread
+        """, map: { (thread: String($0.int(0)), replied: $0.bool(1), person: $0.bool(2), known: $0.bool(3),
+                     newsletter: $0.bool(4), machine: $0.bool(5), started: $0.bool(6)) }) {
+            if row.replied && row.person || row.known { sorting.places[row.thread, default: []].insert(MailInbox.important.id) }
+            if sorting.places[row.thread] == nil, !row.started {
+                sorting.places[row.thread] = [(row.newsletter ? MailInbox.newsletters : row.machine ? .notifications : .other).id]
+            }
+        }
+        sorting.inboxes = [.all, .important] + clients.map { MailInbox(id: $0, name: companies[$0] ?? $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } + [.newsletters, .notifications, .other]
+        return sorting
     }
 
     private func link(_ a: Arrival) throws -> Int64 {

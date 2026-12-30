@@ -287,6 +287,7 @@ public actor MailAccount {
             a.guess = AppGuess.classify(headers: Dictionary(headers.map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first }),
                                         html: content.html ?? "")
         }
+        a.sender = Sender.classify(a.address, content, headers: headers)
         a.content = content
         return a
     }

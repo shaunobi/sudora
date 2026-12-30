@@ -263,6 +263,7 @@ extension MailKey {
         case 115: key = "Home"
         case 119: key = "End"
         case 53: key = "Esc"
+        case 48: key = "Tab"
         default:
             if let symbol = event.characters, "?$!/[]".contains(symbol), symbol.count == 1, flags.intersection([.command, .option]).isEmpty {
                 self.init(symbol)
@@ -310,6 +311,7 @@ struct MailKeys: NSViewRepresentable {
             if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return false }
             guard let key = MailKey(event: event),
                   let action = MailAction.matching(key) else { return false }
+            if [.nextInbox, .previousInbox].contains(action) && !mail.canPerform(action) { return false }
             if [.returnToAnchor, .edit].contains(action) && !mail.canPerform(action) {
                 return mail.editor == nil && !window.styleMask.contains(.fullScreen)
             }

@@ -39,6 +39,8 @@ Every push to `main` that changes more than documents is tested, signed, checked
 
 The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. The unread number above the list is also on the Dock icon. In other folders, press ⌥T to list only unread threads.
 
+Sudora sorts the main list into inboxes by itself. **All** holds everything and **Important** holds conversations with people you write to. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. A thread can be both important and a company’s. Triage shows only the inboxes that have something in them. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
+
 Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 
 Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read.
@@ -54,6 +56,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | Keys | Action |
 | --- | --- |
 | K / J | Next message up / previous message down. Shift jumps a thread. Hold to keep moving. |
+| Tab / ⇧Tab | Next / previous inbox. |
 | Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. Option pages without leaving the message you’re on. |
@@ -107,7 +110,7 @@ Everything is in `~/Library/Application Support/Sudora`. Passwords are in the Ke
 
 None of this is built yet.
 
-- Filter one reader for recent deliveries, codes, links, spam, backlog and meeting documents. Suggest one or more labels per message, such as a client or project. The user applies them.
+- Filter one reader for recent deliveries, codes, links, spam, backlog and meeting documents. Sort by project as well as by company.
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
 - Show when other people are free or busy.
