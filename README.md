@@ -1,6 +1,6 @@
 # Sudora
 
-Sudora is a keyboard-first mail client for macOS. It connects directly to your own IMAP and SMTP servers, keeps your mail on your Mac, and adds meetings you accept to an ownCloud, Nextcloud or other CalDAV calendar. It has no third-party dependencies.
+Sudora is a keyboard-first mail and calendar client for macOS. It connects directly to your own IMAP and SMTP servers and to an ownCloud, Nextcloud or other CalDAV calendar, and keeps your mail and calendar on your Mac. It has no third-party dependencies.
 
 ## Build and run
 
@@ -73,6 +73,26 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 
 Designed email appears as it was designed, with scripts off and internet images blocked until you press V.
 
+## Calendar
+
+⌘1 shows mail and ⌘2 shows the calendar, as a day, week, month or list. Each screen keeps its place while you use the other.
+
+New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then save and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them.
+
+If the server holds several copies of an event, Sudora shows it once. When the copies disagree about a date, that date stays on the calendar with a warning. Choose “Ignore the other copies” to go by the newest one. “Clean up duplicate copies…” removes extra copies whose dates agree, after **$**.
+
+| Keys | Action |
+| --- | --- |
+| J / K | Next / previous event. |
+| ← / → · T · G | Earlier / later, today, go to a date. |
+| 1 · 2 · 3 · 4 | Day, week, month, list. |
+| C · ↩ · D or Delete | New event, edit, delete. |
+| Y · M · N | Answer yes, maybe or no. |
+| O · R | Open the event’s link, write to everyone invited. |
+| U · / · L | Next update, search, show or hide calendars. |
+| ⌘Z · $ | Undo, review and save. |
+| ⌘K or ? | Every command. |
+
 ## What is stored
 
 Everything is in `~/Library/Application Support/Sudora`. Passwords are in the Keychain. Mail is downloaded in full except attachments, which are fetched when opened. Tags stay on the Mac.
@@ -90,6 +110,6 @@ None of this is built yet.
 - Filter one reader for recent deliveries, codes, links, spam, backlog and meeting documents. Suggest one or more labels per message, such as a client or project. The user applies them.
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
-- Show the calendar itself, with shared availability.
+- Show when other people are free or busy.
 - Support Google and Microsoft accounts.
 - Predict decisions with a System 1 model, one that makes fast, intuitive judgments. Kev and Laya are two examples. Compare them and future models on the same real decisions, separate from sample data. Give each model only the context available before the action. Match predictions by decision ID and model version.
