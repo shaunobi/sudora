@@ -10,9 +10,11 @@ public struct Writing: Codable, Hashable, Sendable {
         public var underline = false
         public var strike = false
         public var link: String?
+        public var picture: Quote.Picture?
         public init(_ text: String) { self.text = text }
+        public init(_ picture: Quote.Picture) { (text, self.picture) = ("[\(picture.file.name)]", picture) }
 
-        var isPlain: Bool { !(bold || italic || underline || strike) && link == nil }
+        var isPlain: Bool { !(bold || italic || underline || strike) && link == nil && picture == nil }
     }
 
     public struct Paragraph: Codable, Hashable, Sendable {
@@ -32,6 +34,8 @@ public struct Writing: Codable, Hashable, Sendable {
     }
 
     public var isPlain: Bool { paragraphs.allSatisfy { $0.lists.isEmpty && $0.runs.allSatisfy(\.isPlain) } }
+
+    public var pictures: [Quote.Picture] { paragraphs.flatMap(\.runs).compactMap(\.picture) }
 
     public var text: String {
         var counts: [Int] = []
@@ -98,6 +102,10 @@ public struct Writing: Codable, Hashable, Sendable {
     }
 
     private static func html(_ run: Run) -> String {
+        if let picture = run.picture {
+            let width = picture.width.map { " width=\"\($0)\"" } ?? ""
+            return "<img src=\"cid:\(picture.id)\" alt=\"\(HTMLText.escape(picture.file.name))\"\(width) style=\"max-width:100%;height:auto\">"
+        }
         var text = HTMLText.escape(run.text)
         if let link = run.link { text = "<a href=\"\(HTMLText.escape(link))\">\(text)</a>" } else { text = HTMLText.linked(text) }
         text = text.replacingOccurrences(of: "\u{2028}", with: "<br>").replacingOccurrences(of: "  ", with: " &nbsp;")
@@ -110,9 +118,11 @@ public struct Quote: Codable, Hashable, Sendable {
     public struct Picture: Codable, Hashable, Sendable {
         public let id: String
         public let file: Draft.File
-        public init(id: String, file: Draft.File) {
+        public var width: Int?
+        public init(id: String, file: Draft.File, width: Int? = nil) {
             self.id = id
             self.file = file
+            self.width = width
         }
     }
 
@@ -145,6 +155,10 @@ public struct Quote: Codable, Hashable, Sendable {
 
 extension Draft {
     static let font = "font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
+
+    public var pictures: [Quote.Picture] {
+        (rich?.pictures ?? []) + (quote?.pictures ?? []).filter { quote?.edited != true || quote?.html?.contains("cid:" + $0.id) == true }
+    }
 
     var text: String { quote.map { body + "\n\n" + $0.plain } ?? body }
 

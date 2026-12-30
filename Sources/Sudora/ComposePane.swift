@@ -18,6 +18,11 @@ struct ComposePane: View {
 
     var body: some View {
         editor
+            .onAppear {
+                writing.save = { mail.savePicture($0, in: draft.id) }
+                writing.addToQuote = { draft.quote?.pictures.append($0) }
+                writing.attach = add
+            }
             .task {
                 guard draft.to.isEmpty else { return }
                 for delay in [0, 50, 200] {

@@ -213,4 +213,30 @@ final class FormatTests: XCTestCase {
         XCTAssertTrue(quote.text.contains("Agreed"))
         XCTAssertEqual(quote.edited, true)
     }
+
+    func testPicturesAreSentInTheText() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try Data([1, 2, 3]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var draft = Draft()
+        (draft.to, draft.subject) = ("a@b.example", "Hi")
+        draft.rich = Writing([.init([.init(.init(id: "p1@sudora", file: .init(url: url, type: "image/png"), width: 640))])])
+        draft.body = draft.rich!.text
+        XCTAssertFalse(draft.isBlank)
+        XCTAssertEqual(draft.body, "[\(url.lastPathComponent)]")
+        XCTAssertEqual(try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(draft)), draft)
+        let sent = String(decoding: try Outgoing.message(draft, from: Address(name: "", email: "me@b.example")).data, as: UTF8.self)
+        XCTAssertTrue(sent.contains("Content-ID: <p1@sudora>"))
+        XCTAssertTrue(sent.contains("cid:p1@sudora"))
+        XCTAssertTrue(sent.contains("AQID"))
+        try FileManager.default.removeItem(at: url)
+        XCTAssertFalse(Outgoing.review(draft, newestReply: nil).blocking.isEmpty)
+    }
+
+    func testDraftsWithoutPicturesStillDecode() throws {
+        let old = #"{"paragraphs":[{"lists":[],"runs":[{"text":"Hi","bold":true,"italic":false,"underline":false,"strike":false}]}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(Writing.self, from: Data(old.utf8)).text, "Hi")
+        let picture = #"{"id":"a@b","file":{"url":"file:///tmp/a.png","type":"image/png"}}"#
+        XCTAssertNil(try JSONDecoder().decode(Quote.Picture.self, from: Data(picture.utf8)).width)
+    }
 }

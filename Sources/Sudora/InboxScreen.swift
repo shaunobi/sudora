@@ -185,6 +185,7 @@ struct InboxScreen: View {
                 hint("Esc", "Close and keep the draft")
                 hint("⇧⌘A", "Attach")
             } else {
+            if mail.canPerform(.edit) { hint("↩", "Edit draft") }
             hint("K J", inbox?.contextAnchorID != nil ? "In thread" : "Messages")
             hint("M", "Read")
             hint("U", "Unread")

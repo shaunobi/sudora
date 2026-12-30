@@ -129,14 +129,17 @@ public enum Outgoing {
             }
             total += size
         }
-        for picture in draft.quote?.pictures ?? [] {
+        for picture in draft.pictures {
             total += (try? picture.file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
+        for picture in draft.rich?.pictures ?? [] where !FileManager.default.isReadableFile(atPath: picture.file.url.path) {
+            review.blocking.append("The picture “\(picture.file.name)” is missing.")
         }
         if total > 20_000_000 { review.warnings.append("The attachments are large, so some mail servers may reject them.") }
         if draft.subject.trimmingCharacters(in: .whitespaces).isEmpty { review.warnings.append("There is no subject.") }
         let text = written(draft.body)
         if text.isEmpty && draft.files.isEmpty && draft.quote?.edited != true { review.warnings.append("You haven’t written anything.") }
-        if draft.files.isEmpty, text.contains(/(?i)\b(attached|attachment|attaching|enclosed)\b/) {
+        if draft.files.isEmpty, draft.rich?.pictures.isEmpty != false, text.contains(/(?i)\b(attached|attachment|attaching|enclosed)\b/) {
             review.warnings.append("You mention an attachment, but nothing is attached.")
         }
         if let newestReply, newestReply > draft.started {
@@ -179,7 +182,7 @@ public enum Outgoing {
         }
         headers += ["MIME-Version: 1.0", "User-Agent: Sudora"]
 
-        let pictures = (draft.quote?.pictures ?? []).compactMap { picture in
+        let pictures = draft.pictures.compactMap { picture in
             (try? Data(contentsOf: picture.file.url)).map {
                 encoded(Piece(type: picture.file.type, headers: ["Content-ID: <\(clean(picture.id))>", "Content-Disposition: inline; "
                     + parameter("filename", picture.file.name)], data: $0))

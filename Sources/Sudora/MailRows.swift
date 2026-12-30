@@ -302,7 +302,7 @@ struct MessageRow: View {
                 mail.reader.release(message.id, height: $0)
             } pictured: { mail.pictures.set(message.id, $0) } mailto: { mail.write(to: $0) }
             if !content.attachments.isEmpty { attachments(content.attachments) }
-            if message.draft != nil, mail.canPerform(.edit) {
+            if message.draft != nil, mail.inbox?.message.id == message.id, mail.canPerform(.edit) {
                 HStack {
                     Button("Edit (↩)") { mail.perform(.edit) }
                     Button("Delete (D)") { mail.perform(.delete) }

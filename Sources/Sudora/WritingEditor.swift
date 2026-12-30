@@ -1,6 +1,7 @@
 import AppKit
 import SudoraCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor extension Writing {
     static let size: CGFloat = 16
@@ -38,6 +39,10 @@ import SwiftUI
             let style = Self.style(paragraph.lists)
             let start = result.length
             for run in paragraph.runs {
+                if let picture = run.picture {
+                    result.append(NSAttributedString(attachment: PictureAttachment(picture)))
+                    continue
+                }
                 var attributes = Self.plainAttributes
                 attributes[.font] = Self.font(bold: run.bold, italic: run.italic)
                 if run.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
@@ -64,6 +69,7 @@ import SwiftUI
             }
             var runs: [Run] = []
             string.enumerateAttributes(in: NSRange(location: place, length: contentsEnd - place)) { attributes, range, _ in
+                if let picture = (attributes[.attachment] as? PictureAttachment)?.picture { runs.append(Run(picture)); return }
                 var run = Run(text.substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: ""))
                 guard !run.text.isEmpty else { return }
                 let traits = (attributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
@@ -92,6 +98,9 @@ final class WritingController: ObservableObject {
     @Published private(set) var list: Writing.List?
     @Published var link: String?
     private var linksQuote = false
+    var save: ((PastedPicture) -> Quote.Picture?)?
+    var addToQuote: ((Quote.Picture) -> Void)?
+    var attach: (([URL]) -> Void)?
 
     private var inQuote: Bool { page.map { $0.window?.firstResponder === $0 } ?? false }
 
@@ -106,6 +115,32 @@ final class WritingController: ObservableObject {
 
     func toggle(_ list: Writing.List) {
         if inQuote { page?.run("document.execCommand('\(list == .bullet ? "insertUnorderedList" : "insertOrderedList")')") } else { view?.toggle(list) }
+    }
+
+    func insert(from board: NSPasteboard, inQuoteAt point: CGPoint? = nil) -> Bool {
+        let found = PastedPicture.read(board)
+        if !found.files.isEmpty { attach?(found.files) }
+        for pasted in found.pictures {
+            guard let picture = save?(pasted) else { continue }
+            guard point != nil || inQuote, let page else { view?.insert(Writing([.init([.init(picture)])])); continue }
+            addToQuote?(picture)
+            page.window?.makeFirstResponder(page)
+            Task {
+                _ = try? await page.callAsyncJavaScript("""
+                    const place = (x < 0 ? null : document.caretRangeFromPoint(x, y)) || getSelection().getRangeAt(0);
+                    const image = Object.assign(document.createElement('img'), {src, width});
+                    image.style.cssText = 'max-width:100%;height:auto';
+                    place.deleteContents();
+                    place.insertNode(image);
+                    getSelection().setBaseAndExtent(image.parentNode, [...image.parentNode.childNodes].indexOf(image) + 1,
+                                                    image.parentNode, [...image.parentNode.childNodes].indexOf(image) + 1);
+                    document.dispatchEvent(new Event('input'));
+                    """, arguments: ["x": point?.x ?? -1, "y": point?.y ?? 0, "width": pasted.width,
+                                     "src": "data:\(pasted.type);base64,\(pasted.data.base64EncodedString())#cid:\(picture.id)"],
+                    in: nil, contentWorld: .defaultClient)
+            }
+        }
+        return !found.pictures.isEmpty || !found.files.isEmpty
     }
 
     func editLink() {
@@ -163,6 +198,7 @@ final class WritingController: ObservableObject {
         case ("7", true), ("&", true): toggle(.number)
         case ("8", true), ("*", true): toggle(.bullet)
         case ("K", false): editLink()
+        case ("V", false): return inQuote && insert(from: .general)
         case ("Z", false): undo?.undo()
         case ("Z", true): undo?.redo()
         default: return false
@@ -180,12 +216,26 @@ struct WritingEditor: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: WritingEditor
         let undo = UndoManager()
-        init(_ parent: WritingEditor) { self.parent = parent }
+        init(_ parent: WritingEditor) {
+            self.parent = parent
+            super.init()
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(undone), name: name, object: undo)
+            }
+        }
 
         func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
         func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? WritingText, !view.hasMarkedText() else { return }
+            if let view = notification.object as? WritingText { read(view) }
+        }
+
+        @objc private func undone() {
+            if let view = parent.controller.view { read(view) }
+        }
+
+        private func read(_ view: WritingText) {
+            guard !view.hasMarkedText() else { return }
             let writing = Writing(view.attributedString())
             var draft = parent.draft
             draft.rich = writing.isPlain ? nil : writing
@@ -203,6 +253,8 @@ struct WritingEditor: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, shouldChangeTypingAttributes old: [String: Any], toAttributes new: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            var new = new
+            new[.attachment] = nil
             guard new[.link] != nil else { return new }
             let place = view.selectedRange().location
             let storage = view.textStorage!
@@ -278,7 +330,56 @@ final class WritingText: NSTextView {
         return super.becomeFirstResponder()
     }
 
-    override func updateDragTypeRegistration() { unregisterDraggedTypes() }
+    override func updateDragTypeRegistration() { registerForDraggedTypes(PastedPicture.dragged) }
+
+    override func draggingEntered(_ drag: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(drag) }
+
+    override func draggingUpdated(_ drag: any NSDraggingInfo) -> NSDragOperation {
+        guard drag.draggingSource as? NSView !== self else { return [] }
+        setSelectedRange(NSRange(location: characterIndexForInsertion(at: convert(drag.draggingLocation, from: nil)), length: 0))
+        return .copy
+    }
+
+    override func prepareForDragOperation(_ drag: any NSDraggingInfo) -> Bool { true }
+
+    override func performDragOperation(_ drag: any NSDraggingInfo) -> Bool {
+        window?.makeFirstResponder(self)
+        return controller?.insert(from: drag.draggingPasteboard) ?? false
+    }
+
+    override func concludeDragOperation(_ drag: (any NSDraggingInfo)?) {}
+
+    func insert(_ writing: Writing) {
+        breakUndoCoalescing()
+        insertText(writing.attributed, replacementRange: selectedRange())
+        typingAttributes[.attachment] = nil
+        typingAttributes[.font] = typingAttributes[.font] ?? Writing.font(bold: false, italic: false)
+    }
+
+    private static let copied = NSPasteboard.PasteboardType("app.sudora.writing")
+
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [Self.copied] + super.writablePasteboardTypes }
+
+    override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == Self.copied else { return super.writeSelection(to: board, type: type) }
+        guard let data = try? JSONEncoder().encode(Writing(attributedString().attributedSubstring(from: selectedRange()))) else { return false }
+        return board.setData(data, forType: type)
+    }
+
+    private func own(_ board: NSPasteboard) -> Writing? {
+        guard let data = board.data(forType: Self.copied), var writing = try? JSONDecoder().decode(Writing.self, from: data),
+              !writing.pictures.isEmpty else { return nil }
+        for i in writing.paragraphs.indices {
+            writing.paragraphs[i].runs = writing.paragraphs[i].runs.compactMap { run in
+                guard let picture = run.picture else { return run }
+                guard let type = UTType(mimeType: picture.file.type), let data = try? Data(contentsOf: picture.file.url),
+                      let read = PastedPicture(data, type: type, name: picture.file.url.deletingPathExtension().lastPathComponent),
+                      let saved = controller?.save?(read) else { return nil }
+                return .init(saved)
+            }
+        }
+        return writing
+    }
 
     override func setFrameSize(_ size: NSSize) {
         let changed = abs(size.width - frame.width) > 0.5
@@ -470,6 +571,8 @@ final class WritingText: NSTextView {
     override func paste(_ sender: Any?) { paste(from: .general) }
 
     func paste(from board: NSPasteboard) {
+        if let writing = own(board) { insert(writing); return }
+        if controller?.insert(from: board) == true { return }
         var found: NSAttributedString?
         if let data = board.data(forType: .rtf) { found = NSAttributedString(rtf: data, documentAttributes: nil) }
         else if let html = board.string(forType: .html) {

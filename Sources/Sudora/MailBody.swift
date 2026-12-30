@@ -65,6 +65,17 @@ struct DesignedMail: NSViewRepresentable {
         var resized: (() -> Void)?
         var editable: Bool { controller != nil }
 
+        private func takes(_ drag: any NSDraggingInfo) -> Bool { editable && drag.draggingPasteboard.availableType(from: PastedPicture.dragged) != nil }
+
+        override func draggingEntered(_ drag: any NSDraggingInfo) -> NSDragOperation { takes(drag) ? .copy : super.draggingEntered(drag) }
+        override func draggingUpdated(_ drag: any NSDraggingInfo) -> NSDragOperation { takes(drag) ? .copy : super.draggingUpdated(drag) }
+        override func prepareForDragOperation(_ drag: any NSDraggingInfo) -> Bool { takes(drag) || super.prepareForDragOperation(drag) }
+
+        override func performDragOperation(_ drag: any NSDraggingInfo) -> Bool {
+            guard takes(drag) else { return super.performDragOperation(drag) }
+            return controller?.insert(from: drag.draggingPasteboard, inQuoteAt: convert(drag.draggingLocation, from: nil)) ?? false
+        }
+
         func run(_ script: String) { evaluateJavaScript(script, in: nil, in: .defaultClient) }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {

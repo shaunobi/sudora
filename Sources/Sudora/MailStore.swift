@@ -100,6 +100,15 @@ enum MailPanel: Identifiable {
     var editor: Draft? {
         drafts.first { $0.id == editing && $0.key(own: own.email) == inbox?.message.id }
     }
+    var openDraft: Draft? {
+        guard let inbox else { return nil }
+        let keys = Set(inbox.thread.messages.map(\.id))
+        let open = drafts.filter { draft in
+            draft.answer == nil && keys.contains(draft.key(own: own.email)) && (draft.status == .writing || draft.status == .waiting && !busy)
+        }
+        if inbox.message.draft != nil { return open.first { $0.key(own: own.email) == inbox.message.id } }
+        return open.first { $0.replyingTo == inbox.message.id } ?? open.max { $0.started < $1.started }
+    }
     private var isMainList: Bool { phase == .sample || !searching && folder?.role == .inbox }
     var isModal: Bool { panel != nil || question != nil }
 
@@ -382,15 +391,19 @@ enum MailPanel: Identifiable {
     }
 
     private func loadPictures(_ draft: Draft, _ key: String) {
-        guard let pictures = draft.quote?.pictures, !pictures.isEmpty, inline[key] == nil else { return }
-        inline[key] = [:]
+        let pictures = draft.pictures
+        guard inline[key] == nil || editing != draft.id && inline[key]?.count != pictures.count else { return }
+        inline[key] = inline[key] ?? [:]
+        guard !pictures.isEmpty else { return }
         Task {
-            inline[key] = await Task.detached {
-                Dictionary(pictures.compactMap { picture in
-                    (try? Data(contentsOf: picture.file.url)).map { (picture.id, "data:\(picture.file.type);base64,\($0.base64EncodedString())") }
-                }) { first, _ in first }
-            }.value
+            inline[key] = await Task.detached { Self.read(pictures) }.value
         }
+    }
+
+    private nonisolated static func read(_ pictures: [Quote.Picture]) -> [String: String] {
+        Dictionary(pictures.compactMap { picture in
+            (try? Data(contentsOf: picture.file.url)).map { (picture.id, "data:\(picture.file.type);base64,\($0.base64EncodedString())") }
+        }) { first, _ in first }
     }
 
     private func loadInline() {
@@ -449,14 +462,13 @@ enum MailPanel: Identifiable {
         if action == .save { return queued > 0 && !busy }
         if action.worksWithoutMail { return true }
         guard let inbox else { return false }
+        if action == .edit { return openDraft != nil }
         if let draft = inbox.message.draft {
-            if action == .edit, drafts.contains(where: { $0.answer != nil && $0.key(own: own.email) == inbox.message.id }) { return false }
-            if action == .edit || action == .delete { return draft == .writing || draft == .waiting && !busy }
+            if action == .delete { return draft == .writing || draft == .waiting && !busy }
             if [.tag, .reply, .replyAll, .forwardMail].contains(action) { return false }
         }
         let content = contents[inbox.message.id]
         switch action {
-        case .edit: return false
         case .markRead: return inbox.message.unread && !inbox.message.sent
         case .toggleRead: return !inbox.message.sent
         case .archive: return inbox.canMove(.archive) && (searching || folder?.role != .archive)
@@ -485,6 +497,7 @@ enum MailPanel: Identifiable {
 
     func selectThread(_ id: String) {
         guard var value = inbox else { return }
+        if value.thread.id == id, canPerform(.edit) { perform(.edit); return }
         value.selectThread(id)
         update(value, reveal: true)
     }
@@ -561,8 +574,8 @@ enum MailPanel: Identifiable {
         default: break
         }
         guard var value = inbox else { return }
+        if action == .edit { if let openDraft { edit(openDraft) }; return }
         if value.message.draft != nil, let draft = drafts.first(where: { $0.key(own: own.email) == value.message.id }) {
-            if action == .edit { edit(draft); return }
             if action == .delete { question = .discard(draft); return }
         }
         switch action {
@@ -767,8 +780,9 @@ enum MailPanel: Identifiable {
             keep(draft)
         } else if drafts.first(where: { $0.id == draft.id }) != draft { keep(draft) }
         if let message = inbox?.message, message.draft == nil { cameFrom = message.id }
-        if draft.answer == nil { editing = draft.id }
         let key = draft.key(own: own.email)
+        if inline[key]?.count != draft.pictures.count { inline[key] = Self.read(draft.pictures) }
+        if draft.answer == nil { editing = draft.id }
         if isMainList || inbox?.thread.messages.contains(where: { $0.id == draft.replyingTo || $0.id == key }) == true {
             placeDrafts(focus: key)
         } else if let main = folders.first(where: { $0.role == .inbox }) {
@@ -925,6 +939,18 @@ enum MailPanel: Identifiable {
                 draft.files.append(.init(url: target, type: type))
             }
         } catch { problem = error.localizedDescription }
+    }
+
+    func savePicture(_ picture: PastedPicture, in draft: UUID) -> Quote.Picture? {
+        let id = UUID().uuidString.lowercased()
+        let folder = fileFolder(draft).appendingPathComponent("Pictures/\(id)")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(Self.safe(picture.name))
+            try picture.data.write(to: file)
+            return Quote.Picture(id: id + "@sudora", file: .init(url: file, type: picture.type), width: picture.width)
+        } catch { problem = "The picture couldn’t be added. " + error.localizedDescription }
+        return nil
     }
 
     func keep(_ draft: Draft) {
