@@ -106,13 +106,19 @@ public struct EventTime: Hashable, Codable, Sendable {
         return "\(name);TZID=\(zone.identifier):\(value())"
     }
 
-    func adding(_ seconds: TimeInterval) -> EventTime {
+    public func adding(_ seconds: TimeInterval) -> EventTime {
         let calendar = Self.calendar(zone)
         let days = Int((seconds / 86400).rounded(.towardZero))
         let day = calendar.date(byAdding: .day, value: days, to: date) ?? date
         var next = self
         next.date = calendar.date(byAdding: .second, value: Int(seconds) - days * 86400, to: day) ?? day
         return next
+    }
+
+    public func keepingClock(in zone: TimeZone?, allDay: Bool) -> EventTime {
+        let old = value(), day = String(old.prefix(8))
+        if allDay { return EventTime(day, zone: nil)! }
+        return EventTime(day + (self.allDay ? "T090000" : String(old.dropFirst(8).prefix(7))), zone: zone) ?? self
     }
 
     func wallDistance(to other: EventTime) -> TimeInterval {

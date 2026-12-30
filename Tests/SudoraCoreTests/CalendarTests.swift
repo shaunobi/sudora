@@ -37,6 +37,34 @@ final class CalendarTests: XCTestCase {
         XCTAssertEqual(starts(late).map { String($0.prefix(8)) }, ["20260131", "20260331", "20260531"])
     }
 
+    func testOverlappingEventsShareTheWidth() {
+        let slots = CalendarLayout.columns([540..<600, 570..<660, 600..<630, 700..<730])
+        XCTAssertEqual(slots.map(\.column), [0, 1, 0, 0])
+        XCTAssertEqual(slots.map(\.columns), [2, 2, 2, 1])
+        XCTAssertTrue(CalendarLayout.columns([]).isEmpty)
+        var calendar = Calendar(identifier: .gregorian)
+        (calendar.timeZone, calendar.firstWeekday) = (west, 1)
+        let days = CalendarLayout.grid(around: time("20260315T120000").date, calendar: calendar)
+        XCTAssertEqual(days.count, 42)
+        XCTAssertEqual([days[0], days[41]].map { EventTime($0, zone: west).value() }, ["20260301T000000", "20260411T000000"])
+    }
+
+    func testEditorRepeatsAndTimes() throws {
+        XCTAssertEqual(starts(Meeting({ var e = event(); e.rule = .monthly(onWeekdayOf: e.start); return e }(), own: Self.own)).prefix(3).map { String($0.prefix(8)) }, ["20260302", "20260406", "20260504"])
+        let last = event("20260330T090000", "20260330T093000")
+        XCTAssertEqual(starts(Meeting({ var e = last; e.rule = .monthly(onWeekdayOf: e.start); return e }(), own: Self.own)).prefix(3).map { String($0.prefix(8)) }, ["20260330", "20260427", "20260525"])
+        for (rule, simple) in [("FREQ=WEEKLY;BYDAY=MO,WE", true), ("FREQ=MONTHLY;BYDAY=1MO", true), ("FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=-1", false), ("FREQ=YEARLY;BYMONTH=3", false)] {
+            XCTAssertEqual(try XCTUnwrap(Repeat(rule)).isSimple, simple, rule)
+        }
+        let east = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let start = time("20260302T090000")
+        XCTAssertEqual(start.keepingClock(in: east, allDay: false).value(), "20260302T090000")
+        XCTAssertEqual(start.date.timeIntervalSince(start.keepingClock(in: east, allDay: false).date), 10800)
+        let day = start.keepingClock(in: nil, allDay: true)
+        XCTAssertTrue(day.allDay)
+        XCTAssertEqual(day.keepingClock(in: west, allDay: false).value(), "20260302T090000")
+    }
+
     func testAllDayEventsAndZonesSurviveBeingWritten() throws {
         var trip = CalendarEvent(start: EventTime("20260310", zone: nil)!, end: EventTime("20260313", zone: nil)!)
         (trip.title, trip.notes, trip.reminders) = ("Trip; north, \\ back", "One\nTwo", [15, 1440])

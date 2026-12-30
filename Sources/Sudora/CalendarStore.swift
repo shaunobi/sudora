@@ -1,0 +1,520 @@
+import AppKit
+import Combine
+import SudoraCore
+import SwiftUI
+import UserNotifications
+
+@MainActor final class CalendarStore: NSObject, ObservableObject {
+    enum Layout: String, CaseIterable {
+        case day = "Day", week = "Week", month = "Month", agenda = "List"
+        var unit: Calendar.Component { switch self { case .day: .day; case .week: .weekOfYear; case .month, .agenda: .month } }
+    }
+
+    struct Editing: Identifiable {
+        let id = UUID()
+        let original: Occurrence?
+        var event: CalendarEvent
+        var calendar: URL
+        var scope = Meeting.Scope.all
+    }
+
+    struct Question {
+        let title: String
+        var following = true
+        let act: @MainActor (Meeting.Scope) -> Void
+    }
+
+    enum Panel: Identifiable {
+        case commands, calendars, goTo, cleanUp(Int), scope(Question), review([CalendarChange])
+        var id: String {
+            switch self {
+            case .commands: "commands"
+            case .calendars: "calendars"
+            case .goTo: "goTo"
+            case .cleanUp: "cleanUp"
+            case .scope: "scope"
+            case .review: "review"
+            }
+        }
+    }
+
+    @Published var showing = false
+    @Published private(set) var layout = Layout(rawValue: UserDefaults.standard.string(forKey: "Sudora.calendar") ?? "") ?? .week
+    @Published private(set) var date = Calendar.current.startOfDay(for: .now)
+    @Published private(set) var calendars: [CalendarInfo] = []
+    @Published private(set) var loaded: [Occurrence] = []
+    @Published private(set) var updates: [CalendarUpdate] = []
+    @Published private(set) var results: [Occurrence]?
+    @Published private(set) var queued = 0
+    @Published private(set) var canUndo = false
+    @Published private(set) var status = ""
+    @Published private(set) var own = Address(email: "")
+    @Published private(set) var connected = false
+    @Published private(set) var applying: Task<Void, Never>?
+    @Published var selection: Occurrence?
+    @Published var update: CalendarUpdate?
+    @Published var editing: Editing?
+    @Published var panel: Panel?
+    @Published var problem: String?
+    @Published var searching = false
+    @Published var query = "" { didSet { if query != oldValue { search() } } }
+
+    let mail: MailStore
+    private var account: CalendarAccount?
+    private var settings: CalendarSettings?
+    private var watching: Set<AnyCancellable> = []
+    private var polling: Task<Void, Never>?
+    private var loading: Task<Void, Never>?
+    private var finding: Task<Void, Never>?
+    private var afterPanel: (@MainActor () -> Void)?
+    private var place: (id: String, offset: CGFloat)?
+
+    init(mail: MailStore) {
+        self.mail = mail
+        super.init()
+        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
+        mail.$phase.combineLatest(mail.$calendar).debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in Task { await self?.follow() } }.store(in: &watching)
+        mail.$inbox.debounce(for: .seconds(2), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in Task { await self?.readMail() } }.store(in: &watching)
+        for name in [NSNotification.Name.NSSystemTimeZoneDidChange, .NSCalendarDayChanged] {
+            NotificationCenter.default.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }.store(in: &watching)
+        }
+    }
+
+    var isModal: Bool { panel != nil || mail.panel != nil }
+    var me: Set<String> { [own.email.lowercased()] }
+    var writable: [CalendarInfo] { calendars.filter(\.writable) }
+    var home: URL? { writable.first { $0.url == settings?.calendar }?.url ?? writable.first?.url }
+
+    private func follow() async {
+        guard mail.phase != .opening else { return }
+        do {
+            if account == nil {
+                let directory = MailStore.home
+                account = try await Task.detached { try CalendarAccount(directory: directory) }.value
+            }
+            guard let account else { return }
+            guard let calendar = mail.calendar else {
+                if mail.phase == .setup, mail.settings == nil, mail.problem == nil {
+                    polling?.cancel()
+                    try await account.erase()
+                    (settings, connected, selection, editing, update) = (nil, false, nil, nil, nil)
+                    reload()
+                }
+                return
+            }
+            let address = Address(name: mail.settings?.name ?? "", email: mail.settings?.email ?? "")
+            guard calendar != settings || address != own && !address.email.isEmpty || !connected else { return }
+            settings = calendar
+            let password = try? Keychain.password(service: "calendar", account: calendar.user)
+            try await account.connect(calendar, password: password, own: address)
+            own = address
+            connected = true
+            reload()
+            poll()
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func poll() {
+        polling?.cancel()
+        polling = Task {
+            while !Task.isCancelled {
+                await refresh()
+                await readMail()
+                try? await Task.sleep(for: .seconds(120))
+            }
+        }
+    }
+
+    private func refresh() async {
+        guard let account, connected else { return }
+        if loaded.isEmpty { status = "Checking the calendar…" }
+        do {
+            let changed = try await account.refresh { text in Task { @MainActor [weak self] in self?.status = text } }
+            own = await account.address()
+            status = ""
+            if changed || calendars.isEmpty { reload() }
+        } catch is CancellationError {} catch { status = error.localizedDescription }
+    }
+
+    private func readMail() async {
+        guard let account, connected else { return }
+        if (try? await account.readMail(at: MailStore.home.appendingPathComponent("mail.sqlite"))) == true { reload() }
+    }
+
+    static func range(_ layout: Layout, _ date: Date) -> Range<Date> {
+        let calendar = Calendar.current
+        switch layout {
+        case .day, .week:
+            let span = calendar.dateInterval(of: layout.unit, for: date)!
+            return span.start..<span.end
+        case .month:
+            let days = CalendarLayout.grid(around: date)
+            return days[0]..<calendar.date(byAdding: .day, value: 1, to: days[41])!
+        case .agenda: return date..<calendar.date(byAdding: .day, value: 60, to: date)!
+        }
+    }
+
+    var range: Range<Date> { Self.range(layout, date) }
+    var shown: [Occurrence] {
+        if let results { return results }
+        return loaded.filter { $0.start < range.upperBound && max($0.end, $0.start.addingTimeInterval(1)) > range.lowerBound }
+    }
+
+    func reload() {
+        loading?.cancel()
+        loading = Task {
+            guard let account else { return }
+            let month = Self.range(.month, date)
+            let wide = min(range.lowerBound, month.lowerBound)..<max(range.upperBound, month.upperBound)
+            do {
+                let found = try await account.occurrences(in: wide)
+                let calendars = try await account.calendars()
+                let updates = try await account.updates()
+                let queued = try await account.changes().count
+                let canUndo = await account.canUndo
+                if Task.isCancelled { return }
+                if found != loaded { loaded = found }
+                if calendars != self.calendars { self.calendars = calendars }
+                if updates != self.updates { self.updates = updates }
+                (self.queued, self.canUndo) = (queued, canUndo)
+                if let selection { self.selection = found.first { $0.id == selection.id } ?? (results == nil ? nil : selection) }
+                if let update, !updates.contains(update) { self.update = nil }
+                remind(try await account.reminders())
+            } catch is CancellationError {} catch { problem = error.localizedDescription }
+        }
+        if results != nil { search() }
+    }
+
+    private func search() {
+        finding?.cancel()
+        guard searching, !query.trimmingCharacters(in: .whitespaces).isEmpty else { results = nil; return }
+        finding = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let account, let found = try? await account.search(query), !Task.isCancelled else { return }
+            results = found
+        }
+    }
+
+    func endSearch() {
+        searching = false
+        query = ""
+        results = nil
+    }
+
+    func show(_ layout: Layout) {
+        self.layout = layout
+        UserDefaults.standard.set(layout.rawValue, forKey: "Sudora.calendar")
+        reload()
+    }
+
+    func go(to date: Date) {
+        self.date = Calendar.current.startOfDay(for: date)
+        reload()
+    }
+
+    func reveal(_ one: Occurrence) {
+        if results != nil { endSearch() }
+        select(one)
+        if !range.contains(one.start) { go(to: one.start) }
+    }
+
+    func select(_ one: Occurrence?) {
+        update = nil
+        selection = one
+    }
+
+    func select(_ update: CalendarUpdate) {
+        selection = nil
+        self.update = update
+        if !range.contains(update.event.start.date) { go(to: update.event.start.date) }
+    }
+
+    private func shift(_ by: Int) {
+        go(to: Calendar.current.date(byAdding: layout.unit, value: by, to: date) ?? date)
+    }
+
+    private func step(_ by: Int) {
+        let list = results ?? loaded
+        var next: Occurrence?
+        if let selection, let i = list.firstIndex(where: { $0.id == selection.id }) { next = list.indices.contains(i + by) ? list[i + by] : nil }
+        else { next = by > 0 ? shown.first { results != nil || $0.end > max(.now, range.lowerBound) } ?? shown.first : shown.last }
+        guard let next else { if results == nil { shift(by) }; return }
+        select(next)
+        if results == nil, !range.contains(next.start), !(next.start < range.lowerBound && next.end > range.lowerBound) { go(to: next.start) }
+    }
+
+    func canPerform(_ action: CalendarAction) -> Bool {
+        let changes = Stage.current == .full
+        switch action {
+        case .edit: return changes && (update.map { [.cancelled, .reply(.accepted), .reply(.tentative), .reply(.declined)].contains($0.kind) } ?? (selection.map(canChange) == true))
+        case .delete: return selection.map(canChange) == true && changes || update != nil
+        case .accept, .maybe, .decline: return changes && (update.map { [.invitation, .changed].contains($0.kind) } ?? selection.map(canAnswer) ?? false)
+        case .link: return event.flatMap(link) != nil
+        case .write: return event.map { !others($0).isEmpty } == true && mail.phase == .ready
+        case .new, .cleanUp: return changes && home != nil
+        case .save: return changes && queued > 0 && applying == nil
+        case .undo: return canUndo && applying == nil
+        case .updates: return !updates.isEmpty
+        case .calendars: return !calendars.isEmpty
+        case .refresh, .search: return connected
+        case .close: return selection != nil || update != nil || searching
+        default: return true
+        }
+    }
+
+    var event: CalendarEvent? { update?.event ?? selection?.event }
+    func canChange(_ one: Occurrence) -> Bool { calendars.first { $0.url == one.calendar }?.writable == true }
+    func canAnswer(_ one: Occurrence) -> Bool { canChange(one) && !one.event.isOrganized(by: me) && one.event.guest(me) != nil && !one.event.cancelled }
+    func others(_ event: CalendarEvent) -> [Address] {
+        let people = event.guests.map(\.address) + [event.organizer].compactMap(\.self)
+        var seen = me
+        return people.filter { seen.insert($0.email.lowercased()).inserted }
+    }
+
+    func link(_ event: CalendarEvent) -> URL? {
+        let text = event.place + "\n" + event.notes
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let links = (detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []).compactMap(\.url).filter { $0.scheme == "https" }
+        let rooms = ["zoom.us", "teams.microsoft.com", "teams.live.com", "meet.google.com", "webex.com", "meet.jit.si", "whereby.com"]
+        return links.first { link in rooms.contains { link.host == $0 || link.host?.hasSuffix("." + $0) == true } } ?? links.first
+    }
+
+    func perform(_ action: CalendarAction) {
+        guard canPerform(action) else { return }
+        switch action {
+        case .next: step(1)
+        case .previous: step(-1)
+        case .forward: shift(1)
+        case .back: shift(-1)
+        case .today: go(to: .now)
+        case .goTo: panel = .goTo
+        case .day: show(.day)
+        case .week: show(.week)
+        case .month: show(.month)
+        case .agenda: show(.agenda)
+        case .new: create()
+        case .edit: if let update { apply(update) } else { edit() }
+        case .delete: if let update { act { try await $0.dismiss(update) } } else if let selection { delete(selection) }
+        case .accept: answer(.accepted)
+        case .maybe: answer(.tentative)
+        case .decline: answer(.declined)
+        case .link: if let link = event.flatMap(link) { NSWorkspace.shared.open(link) }
+        case .write: write()
+        case .save: review()
+        case .undo: act { try await $0.undo() }
+        case .updates: select(updates[((update.flatMap { updates.firstIndex(of: $0) } ?? -1) + 1) % updates.count])
+        case .search: searching = true
+        case .calendars: panel = .calendars
+        case .refresh: status = "Checking the calendar…"; Task { await refresh(); await readMail() }
+        case .cleanUp: act { [weak self] account in
+            let count = try await account.cleanUp()
+            await MainActor.run { self?.panel = .cleanUp(count) }
+        }
+        case .commands: panel = .commands
+        case .close: if searching { endSearch() } else { select(nil) }
+        }
+    }
+
+    func choose(_ action: @escaping @MainActor () -> Void) {
+        afterPanel = action
+        panel = nil
+    }
+
+    func didDismissPanel() {
+        let next = afterPanel
+        afterPanel = nil
+        next?()
+    }
+
+    private func act(_ change: @escaping @Sendable (CalendarAccount) async throws -> Void) {
+        guard let account else { return }
+        Task {
+            do { try await change(account) } catch { problem = error.localizedDescription }
+            reload()
+        }
+    }
+
+    func create(from start: Date? = nil, to end: Date? = nil, allDay: Bool = false) {
+        guard let home, Stage.current == .full else { return }
+        let calendar = Calendar.current
+        let hour = calendar.isDateInToday(date) ? min(23, calendar.component(.hour, from: .now) + 1) : 9
+        let first = start ?? calendar.date(bySettingHour: hour, minute: 0, second: 0, of: date) ?? date
+        let last = end ?? (allDay ? calendar.date(byAdding: .day, value: 1, to: first)! : first.addingTimeInterval(3600))
+        select(nil)
+        editing = Editing(original: nil, event: CalendarEvent(start: EventTime(first, zone: allDay ? nil : .current, allDay: allDay),
+                                                               end: EventTime(last, zone: allDay ? nil : .current, allDay: allDay)), calendar: home)
+    }
+
+    private func edit() {
+        guard let selection else { return }
+        let open: @MainActor (Meeting.Scope) -> Void = { [weak self] scope in
+            self?.editing = Editing(original: selection, event: selection.event, calendar: selection.calendar, scope: scope)
+        }
+        if selection.repeats { panel = .scope(Question(title: "Edit “\(selection.event.title)”", following: selection.event.isOrganized(by: me), act: open)) }
+        else { open(.all) }
+    }
+
+    func finish(_ edited: Editing) {
+        editing = nil
+        let title = edited.event.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var event = edited.event
+        event.title = title
+        act { [event] account in
+            if let original = edited.original { try await account.save(event, from: original, scope: edited.scope, in: edited.calendar) }
+            else { try await account.create(event, in: edited.calendar) }
+        }
+        if edited.original == nil, !range.contains(event.start.date) { go(to: event.start.date) }
+    }
+
+    func move(_ one: Occurrence, to start: Date, end: Date) {
+        guard canChange(one), one.event.isOrganized(by: me), Stage.current == .full, start != one.start || end != one.end, end > start else { return }
+        var event = one.event
+        (event.start.date, event.end.date) = (start, end)
+        let save: @MainActor (Meeting.Scope) -> Void = { [weak self] scope in
+            self?.act { [event] in try await $0.save(event, from: one, scope: scope, in: one.calendar) }
+        }
+        if one.repeats { panel = .scope(Question(title: "Move “\(one.event.title)”", act: save)) } else { save(.all) }
+    }
+
+    private func delete(_ one: Occurrence) {
+        let remove: @MainActor (Meeting.Scope) -> Void = { [weak self] scope in self?.act { try await $0.delete(one, scope: scope) } }
+        if one.repeats { panel = .scope(Question(title: "Delete “\(one.event.title)”", following: one.event.isOrganized(by: me), act: remove)) } else { remove(.all) }
+    }
+
+    func answer(_ status: Guest.Status) {
+        if let update { act { try await $0.apply(update, answer: status) }; return }
+        guard let selection else { return }
+        let send: @MainActor (Meeting.Scope) -> Void = { [weak self] scope in self?.act { try await $0.answer(status, to: selection, scope: scope) } }
+        if selection.repeats { panel = .scope(Question(title: "Answer “\(selection.event.title)”", following: false, act: send)) } else { send(.all) }
+    }
+
+    func apply(_ update: CalendarUpdate) { act { try await $0.apply(update) } }
+    func applyReplies() { act { try await $0.applyReplies() } }
+    func discard(_ uid: String) { act { try await $0.discard(uid) } }
+
+    func toggle(_ calendar: CalendarInfo) {
+        var calendar = calendar
+        calendar.visible.toggle()
+        if let i = calendars.firstIndex(where: { $0.url == calendar.url }) { calendars[i] = calendar }
+        act { [calendar] in try await $0.show(calendar) }
+    }
+
+    func busy(_ people: [Address], from start: Date, to end: Date) async -> [String: Bool] {
+        guard let account, start < end else { return [:] }
+        let found = await account.busy(people, in: start..<end)
+        return Dictionary(found.compactMap { item in
+            item.times.map { (item.address.email.lowercased(), $0.contains { $0.lowerBound < end && $0.upperBound > start }) }
+        }) { $1 }
+    }
+
+    func overlapping(_ event: CalendarEvent) async -> [Occurrence] {
+        guard let account, event.start.date < event.end.date, !event.start.allDay else { return [] }
+        let found = (try? await account.occurrences(in: event.start.date..<event.end.date)) ?? []
+        let mine = Set(calendars.filter { !$0.shared }.map(\.url))
+        return found.filter { $0.event.uid != event.uid && !$0.event.start.allDay && $0.event.busy && !$0.event.cancelled && $0.start < event.end.date && $0.end > event.start.date
+            && $0.event.guest(me)?.status != .declined && mine.contains($0.calendar) }
+    }
+
+    private func write() {
+        guard let event, let link = Self.mailto(others(event), subject: event.title) else { return }
+        switchTo(mail: true)
+        mail.write(to: link)
+    }
+
+    private static func mailto(_ people: [Address], subject: String) -> URL? {
+        var parts = URLComponents()
+        (parts.scheme, parts.path) = ("mailto", people.map(\.email).joined(separator: ","))
+        parts.queryItems = [URLQueryItem(name: "subject", value: subject)]
+        return parts.url
+    }
+
+    func switchTo(mail showMail: Bool) {
+        guard showing == showMail, !isModal, mail.question == nil else { return }
+        if showMail {
+            showing = false
+            if let place { mail.reader.reveal(place.id, at: .saved(place.offset)) }
+            return
+        }
+        let id = mail.inbox?.message.id
+        Task {
+            if mail.editor != nil { try? await Task.sleep(for: .milliseconds(300)) }
+            mail.settle()
+            place = mail.editor == nil ? id.map { ($0, mail.reader.offset) } : nil
+            showing = true
+        }
+    }
+
+    private func review() {
+        guard let account else { return }
+        Task {
+            do {
+                let changes = try await account.review()
+                if !changes.isEmpty { panel = .review(changes) }
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
+    func save(_ changes: [CalendarChange]) {
+        panel = nil
+        guard let account, applying == nil else { return }
+        applying = Task {
+            status = "Saving…"
+            var sender: CalendarAccount.MailSender?
+            if mail.phase == .ready, let settings = mail.settings, let password = try? Keychain.password(service: "mail", account: settings.user) {
+                sender = .init(settings: settings, password: password, folders: mail.folders)
+            }
+            do {
+                let outcome = try await account.apply(changes, sender: sender)
+                if !outcome.problems.isEmpty { problem = outcome.problems.joined(separator: "\n") }
+            } catch { problem = error.localizedDescription }
+            status = ""
+            applying = nil
+            await refresh()
+            reload()
+        }
+    }
+
+    private func remind(_ list: [(id: String, date: Date, event: CalendarEvent)]) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let wanted = list.prefix(50).map { item -> UNNotificationRequest in
+            let content = UNMutableNotificationContent()
+            content.title = item.event.title.isEmpty ? "(No title)" : item.event.title
+            content.body = [item.event.start.allDay ? item.event.start.date.formatted(date: .complete, time: .omitted)
+                            : item.event.start.date.formatted(date: .omitted, time: .shortened), item.event.place].filter { !$0.isEmpty }.joined(separator: " · ")
+            content.sound = .default
+            content.userInfo = ["start": item.event.start.date.timeIntervalSince1970, "uid": item.event.uid]
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.date)
+            return UNNotificationRequest(identifier: "calendar " + item.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+        }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let ids = Set(wanted.map(\.identifier))
+            let pending = await center.pendingNotificationRequests().map(\.identifier)
+            center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0.hasPrefix("calendar ") && !ids.contains($0) })
+            guard !wanted.isEmpty, (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+            for request in wanted { try? await center.add(request) }
+        }
+    }
+}
+
+extension CalendarStore: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let start = info["start"] as? Double, let uid = info["uid"] as? String else { return }
+        await MainActor.run {
+            NSApp.activate()
+            switchTo(mail: false)
+            go(to: Date(timeIntervalSince1970: start))
+            Task {
+                await loading?.value
+                select(loaded.first { $0.event.uid == uid && $0.start.timeIntervalSince1970 == start })
+            }
+        }
+    }
+}

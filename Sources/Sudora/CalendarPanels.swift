@@ -1,0 +1,153 @@
+import SudoraCore
+import SwiftUI
+
+@MainActor
+struct CalendarSheet: View {
+    let panel: CalendarStore.Panel
+    @ObservedObject var calendar: CalendarStore
+
+    private func close() { calendar.panel = nil }
+
+    var body: some View {
+        switch panel {
+        case .commands:
+            Chooser(prompt: "Find a command", choices: CalendarAction.allCases.map { action in
+                Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: calendar.canPerform(action)) { calendar.choose { calendar.perform(action) } }
+            } + [Choice(id: "connect", title: "Connect a calendar…", detail: "") { calendar.choose { calendar.mail.panel = .calendar } }], close: close)
+        case .calendars:
+            Chooser(prompt: "Show or hide a calendar", choices: calendar.calendars.map { info in
+                Choice(id: info.url.absoluteString, title: info.name, detail: info.visible ? "Shown" : "Hidden") { calendar.toggle(info) }
+            }, close: close)
+        case .goTo: DateChooser(calendar: calendar)
+        case .scope(let question): scope(question)
+        case .cleanUp(let count): cleaned(count)
+        case .review(let changes): CalendarReview(changes: changes, calendar: calendar)
+        }
+    }
+
+    private func scope(_ question: CalendarStore.Question) -> some View {
+        let options: [(String, Meeting.Scope)] = [("This event", .one)] + (question.following ? [("This and following events", .following)] : []) + [("All events", .all)]
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(question.title).font(.title3.bold()).lineLimit(2)
+            Text("This event repeats. Which events do you mean?").foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+                ForEach(Array(options.enumerated()), id: \.offset) { i, option in
+                    Button { calendar.choose { question.act(option.1) } } label: { Text("\(i + 1)  \(option.0)").frame(maxWidth: .infinity) }
+                        .controlSize(.large)
+                        .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [])
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(24).frame(width: 360)
+    }
+
+    private func cleaned(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(count == 0 ? "No duplicate copies" : "\(count.formatted()) extra \(count == 1 ? "copy" : "copies") found").font(.title3.bold())
+            Text(count == 0 ? "Every event is stored once in your calendars."
+                 : "Your calendar holds the same events more than once. Sudora keeps the newest copy of each and deletes the rest when you save with $. Nobody is notified. Undo takes this back.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack { Spacer(); Button("Done", action: close).keyboardShortcut(.defaultAction) }
+        }
+        .padding(24).frame(width: 420)
+        .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+    }
+}
+
+@MainActor
+private struct DateChooser: View {
+    @ObservedObject var calendar: CalendarStore
+    @State private var date = Date.now
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Go to date").font(.title3.bold())
+            DatePicker("Date", selection: $date, displayedComponents: [.date]).labelsHidden().datePickerStyle(.field)
+            HStack {
+                Spacer()
+                Button("Cancel") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
+                Button("Go") { calendar.choose { calendar.go(to: date) } }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24).frame(width: 300)
+        .onAppear { date = calendar.date }
+    }
+}
+
+@MainActor
+struct CalendarReview: View {
+    let changes: [CalendarChange]
+    @ObservedObject var calendar: CalendarStore
+
+    private var posts: [CalendarChange.Post] { changes.flatMap(\.posts).filter { $0.state != .sent } }
+    private var saves: Int { changes.count { !$0.saved } }
+    private var problem: String? { !posts.isEmpty && calendar.mail.phase != .ready ? "Sign in to your mail account first, so guests can be told." : nil }
+
+    private var title: String {
+        let save = "\(saves.formatted()) calendar \(saves == 1 ? "change" : "changes")"
+        let send = "\(posts.count.formatted()) \(posts.count == 1 ? "message" : "messages")"
+        return posts.isEmpty ? "Save \(save)?" : saves == 0 ? "Send \(send)?" : "Save \(save) and send \(send)?"
+    }
+
+    private func word(_ change: CalendarChange) -> (String, String, Color) {
+        if change.deletes { return ("Delete", "trash.fill", .rose) }
+        if change.isNew { return ("Add", "plus.circle.fill", .deepTurquoise) }
+        return ("Change", "pencil.circle.fill", .violet)
+    }
+
+    private func row(_ change: CalendarChange) -> some View {
+        let (verb, symbol, color) = word(change), event = change.after ?? change.before
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Label(verb, systemImage: symbol).font(.headline).foregroundStyle(color)
+                Spacer()
+                Text(calendar.calendars.first { $0.url == change.calendar }?.name ?? "").foregroundStyle(.secondary)
+            }
+            if let event {
+                Text(event.title.isEmpty ? "(No title)" : event.title).fontWeight(.semibold)
+                Text(EventWords.when(event).replacingOccurrences(of: "\n", with: ", ") + (event.rule.map { " · " + $0.summary(from: event.start) } ?? "")).foregroundStyle(.secondary)
+                if let before = change.before, change.after != nil, before.start != event.start || before.end != event.end {
+                    Text("Was " + EventWords.when(before).replacingOccurrences(of: "\n", with: ", ")).foregroundStyle(.secondary)
+                }
+            }
+            if change.saved { Label("Already saved. Only the messages are left.", systemImage: "checkmark") }
+            if change.extraCopies > 0 {
+                Label("Also deletes \(change.extraCopies) duplicate \(change.extraCopies == 1 ? "copy" : "copies")", systemImage: "square.on.square.dashed")
+            }
+            ForEach(change.posts.filter { $0.state != .sent }) { post in
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(post.mail.subject, systemImage: "paperplane.fill").foregroundStyle(Color.deepTurquoise)
+                    Text("To " + post.mail.recipients.map(\.full).joined(separator: ", ")).textSelection(.enabled)
+                }
+                .padding(.top, 3)
+            }
+            if let warning = change.warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.ink).padding(6).background(Color.amber.opacity(0.45), in: .rect(cornerRadius: 8))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.bold())
+            ScrollView { LazyVStack(spacing: 8) { ForEach(changes) { row($0) } } }
+            if let problem { Label(problem, systemImage: "info.circle").foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button("Not yet") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
+                Button(posts.isEmpty ? "Save changes" : saves == 0 ? "Send" : "Save and send") { calendar.save(changes) }
+                    .keyboardShortcut(.defaultAction).disabled(problem != nil)
+            }
+        }
+        .padding(24)
+        .frame(width: 600, height: 480)
+    }
+}

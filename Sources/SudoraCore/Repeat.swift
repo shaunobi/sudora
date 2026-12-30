@@ -52,6 +52,21 @@ public struct Repeat: Equatable, Hashable, Sendable {
         set { parts["BYDAY"] = newValue.isEmpty ? nil : newValue.sorted().map { Self.days[$0 - 1] }.joined(separator: ",") }
     }
 
+    public var isOrdinal: Bool { frequency == .monthly && parts["BYDAY"]?.contains(where: \.isNumber) == true }
+    public var isSimple: Bool {
+        let known: Set<String> = ["FREQ", "INTERVAL", "UNTIL", "COUNT", "WKST"]
+        let rest = Set(parts.keys).subtracting(known)
+        return frequency != nil && (rest.isEmpty || rest == ["BYDAY"] && (frequency == .weekly || isOrdinal && !parts["BYDAY"]!.contains(",")))
+    }
+
+    public static func monthly(onWeekdayOf start: EventTime) -> Repeat {
+        let p = EventTime.calendar(start.zone).dateComponents([.day, .weekday], from: start.date)
+        let nth = (p.day! - 1) / 7 + 1
+        var rule = Repeat(.monthly)
+        rule.parts["BYDAY"] = "\(nth == 5 ? -1 : nth)" + days[p.weekday! - 1]
+        return rule
+    }
+
     private func list(_ name: String) -> [String] { parts[name]?.split(separator: ",").map(String.init) ?? [] }
     private func numbers(_ name: String) -> [Int] { list(name).compactMap(Int.init) }
 

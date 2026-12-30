@@ -135,7 +135,9 @@ extension CalendarServer {
     }
 
     #if CHANGES
-    struct Outdated: Error {}
+    struct Outdated: LocalizedError {
+        var errorDescription: String? { "The event changed on the server while it was being saved. Try again." }
+    }
 
     func put(_ text: String, at url: URL, tag: String?) async throws {
         let (_, response) = try await request("PUT", url, body: text, headers: [

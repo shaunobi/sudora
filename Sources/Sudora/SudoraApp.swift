@@ -7,6 +7,7 @@ import SwiftUI
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let mail = MailStore()
+    lazy var calendar = CalendarStore(mail: mail)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -18,6 +19,7 @@ import SwiftUI
         Task {
             mail.settle()
             await mail.applying?.value
+            await calendar.applying?.value
             await mail.pending?.value
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -31,7 +33,7 @@ import SwiftUI
 
     var body: some Scene {
         Window("Sudora", id: "inbox") {
-            InboxScreen(mail: appDelegate.mail)
+            MainScreen(mail: appDelegate.mail, calendar: appDelegate.calendar)
                 .frame(minWidth: 900, minHeight: 470)
         }
         .defaultSize(width: 1230, height: 820)
@@ -39,6 +41,13 @@ import SwiftUI
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Mail") {
                 MailActionItems(mail: appDelegate.mail)
+            }
+            CommandMenu("Calendar") {
+                CalendarActionItems(calendar: appDelegate.calendar)
+            }
+            CommandGroup(before: .toolbar) {
+                Button("Mail") { appDelegate.calendar.switchTo(mail: true) }.keyboardShortcut("1")
+                Button("Calendar") { appDelegate.calendar.switchTo(mail: false) }.keyboardShortcut("2")
             }
         }
     }
