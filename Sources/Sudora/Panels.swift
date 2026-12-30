@@ -235,12 +235,16 @@ struct ReviewPanel: View {
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func section(_ title: String, _ items: [QueuedChange], _ color: Color, _ symbol: String) -> some View {
+    private func rows(_ included: (QueuedChange) -> Bool) -> [(id: String, name: String, subject: String)] {
+        changes.filter(included).map { ($0.id, $0.name, $0.subject) }
+    }
+
+    private func section(_ title: String, _ items: [(id: String, name: String, subject: String)], _ color: Color, _ symbol: String) -> some View {
         Group {
             if !items.isEmpty {
                 Label("\(title) (\(items.count.formatted()))", systemImage: symbol)
                     .font(.headline).foregroundStyle(color).padding(.top, 10)
-                ForEach(items) { change in
+                ForEach(items, id: \.id) { change in
                     HStack(spacing: 10) {
                         Text(change.name).fontWeight(.medium).frame(width: 150, alignment: .leading)
                         Text(change.subject.isEmpty ? "(No subject)" : change.subject)
@@ -262,12 +266,13 @@ struct ReviewPanel: View {
                             .font(.headline).foregroundStyle(Color.deepTurquoise).padding(.top, 10)
                         ForEach(sending) { message($0) }
                     }
-                    section("Move to Trash", changes.filter { $0.move == .delete }, .rose, "trash.fill")
-                    section("Archive", changes.filter { $0.move == .archive }, .violet, "archivebox.fill")
-                    section("Move to Junk as spam", changes.filter { $0.move == .spam }, .ink, "xmark.bin.fill")
-                    section("Move to the inbox as not spam", changes.filter { $0.move == .inbox }, .deepTurquoise, "tray.fill")
-                    section("Mark read", changes.filter { $0.move == nil && $0.unread == false }, .deepTurquoise, "envelope.open.fill")
-                    section("Mark unread", changes.filter { $0.move == nil && $0.unread == true }, .deepTurquoise, "envelope.badge.fill")
+                    section("Move to Trash", rows({ $0.move == .delete }), .rose, "trash.fill")
+                    section("Archive", rows({ $0.move == .archive }), .violet, "archivebox.fill")
+                    section("Move to Junk as spam", rows({ $0.move == .spam }), .ink, "xmark.bin.fill")
+                    section("Move to the inbox as not spam", rows({ $0.move == .inbox }), .deepTurquoise, "tray.fill")
+                    section("Mark read", rows({ $0.move == nil && $0.unread == false }), .deepTurquoise, "envelope.open.fill")
+                    section("Mark unread", rows({ $0.move == nil && $0.unread == true }), .deepTurquoise, "envelope.badge.fill")
+                    section("Pushed to later, on this Mac only", mail.pushing.values.map { ($0.id, $0.messages[0].name, $0.subject) }, .ink, "clock.fill")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

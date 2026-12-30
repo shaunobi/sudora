@@ -164,6 +164,46 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(inbox.changes.isEmpty)
     }
 
+    func testNothingInUnreadIsJumpedOver() throws {
+        let rows = [thread("low", [("l1", 1, true)]), thread("mid", [("m1", 2, true), ("m2", 3, false), ("m3", 4, false)]),
+                    thread("seen", [("s1", 4.5, false), ("s2", 5, false)]), thread("top", [("t1", 6, true)])]
+        func walk(_ inbox: inout Inbox, _ direction: Inbox.Direction) -> [String] {
+            var seen = [inbox.message.id]
+            while inbox.step(direction) { seen.append(inbox.message.id) }
+            return seen
+        }
+        var inbox = try XCTUnwrap(Inbox(threads: rows, unreadOnly: true))
+        XCTAssertEqual(walk(&inbox, .forward), ["l1", "m1", "s2", "t1"], "A thread that was read elsewhere is still a stop.")
+        inbox.selectMessage("m3")
+        inbox.decide(.toggleRead)
+        inbox.selectMessage("m1")
+        XCTAssertTrue(inbox.step(.forward))
+        XCTAssertEqual(inbox.message.id, "m3", "A message marked unread is a stop at once.")
+        inbox.decide(.toggleRead)
+        for action in [Decision.Action.delete, .spam, .archive] {
+            inbox.selectMessage("l1")
+            _ = inbox.step(.forward)
+            inbox.decide(action)
+            XCTAssertEqual(inbox.message.id, "s2")
+            XCTAssertTrue(inbox.step(.backward))
+            XCTAssertEqual(inbox.message.id, "m3")
+            XCTAssertNotNil(inbox.thread.move)
+            inbox.moveToEnd(.backward)
+            XCTAssertEqual(walk(&inbox, .forward), ["l1", "m1", "m3", "s2", "t1"])
+            XCTAssertEqual(walk(&inbox, .backward), ["t1", "s2", "m3", "m1", "l1"])
+            inbox.selectMessage("m1")
+            inbox.decide(action)
+            XCTAssertNil(inbox.thread.move, "The same key takes it back.")
+            XCTAssertEqual(inbox.message.id, "m1")
+        }
+        XCTAssertTrue(inbox.changes.isEmpty)
+        inbox.selectMessage("l1")
+        inbox.decide(.delete)
+        inbox.selectMessage("m1")
+        inbox.decide(.delete)
+        XCTAssertEqual(inbox.message.id, "s2", "Deleting moves on to a thread that hasn’t been handled.")
+    }
+
     func testNewestFirstTriageKeepsGoingDown() throws {
         var list = UnreadFilter()
         var inbox = try XCTUnwrap(Inbox(threads: list.threads(SampleMail().threads), unreadOnly: true))
@@ -217,7 +257,7 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(inbox.take().edited.contains { $0.move == .delete })
         assertCounts(inbox)
 
-        while inbox.step(.backward) { XCTAssertNotEqual(inbox.thread.id, thread, "Queued threads are skipped.") }
+        while inbox.thread.id != thread { XCTAssertTrue(inbox.step(.backward), "J goes back to the deleted thread.") }
         XCTAssertNotNil(inbox.decide(.undo))
         XCTAssertEqual(inbox.thread.id, thread)
         XCTAssertNil(inbox.thread.move)

@@ -28,6 +28,7 @@ public struct MailThread: Identifiable, Equatable, Sendable {
         }
     }
     public var move: Move? { messages.lazy.compactMap(\.move).first }
+    var handled: Bool { move != nil || pushedUntil != nil }
 }
 
 public enum Move: String, Codable, Sendable {

@@ -135,7 +135,7 @@ public struct Inbox: Sendable {
         anchor = nil
         landed = true
         heading = .forward
-        if let target = arrivalOrder.first(where: { Self.waiting(item(at: $0)) && threads[$0.thread].move == nil }) {
+        if let target = arrivalOrder.first(where: { Self.waiting(item(at: $0)) && !threads[$0.thread].handled }) {
             focus = navigation == .triage ? target : entry(in: target.thread)
         }
     }
@@ -162,6 +162,7 @@ public struct Inbox: Sendable {
         guard item(at: p).flags != flags else { return }
         count(item(at: p), -1)
         threads[p.thread].messages[p.message].flags = flags
+        if Self.waiting(item(at: p)) { route.insert(item(at: p).id) }
         count(item(at: p), 1)
         output.edited.append(item(at: p))
     }
@@ -224,12 +225,6 @@ public struct Inbox: Sendable {
     }
 
     @discardableResult
-    public mutating func browseMessage(_ id: String) -> Bool {
-        guard let j = thread.messages.firstIndex(where: { $0.id == id }) else { return false }
-        return moveMessage(j - focus.message)
-    }
-
-    @discardableResult
     public mutating func returnToAnchor() -> Bool {
         guard let anchor else { return false }
         return move(to: anchor)
@@ -237,14 +232,17 @@ public struct Inbox: Sendable {
 
     public enum Direction: Int, Sendable { case forward = -1, backward = 1 }
 
+    private func isStop(_ p: Position) -> Bool {
+        route.contains(item(at: p).id) || unreadOnly && p.message == 0 && !threads[p.thread].messages.contains { route.contains($0.id) }
+    }
+
     private func neighbor(_ direction: Direction, leaving: Bool = false) -> Position? {
         if anchor == nil && navigation == .triage, let cursor = arrivalIndex[message.id] {
             let stride = direction == .forward ? 1 : -1
             var i = cursor + stride
             while arrivalOrder.indices.contains(i) {
                 let position = arrivalOrder[i]
-                if route.contains(item(at: position).id), threads[position.thread].move == nil,
-                   !leaving || position.thread != focus.thread { return position }
+                if isStop(position), !leaving || position.thread != focus.thread && !threads[position.thread].handled { return position }
                 i += stride
             }
             if unreadOnly { return nil }
@@ -256,10 +254,10 @@ public struct Inbox: Sendable {
         return anchor == nil ? neighborThread(direction) : nil
     }
 
-    private func neighborThread(_ direction: Direction) -> Position? {
+    private func neighborThread(_ direction: Direction, leaving: Bool = false) -> Position? {
         var i = focus.thread + direction.rawValue
         while threads.indices.contains(i) {
-            if threads[i].move == nil {
+            if !leaving || !threads[i].handled {
                 return direction == .forward ? entry(in: i) : Position(thread: i, message: 0)
             }
             i += direction.rawValue
@@ -271,11 +269,9 @@ public struct Inbox: Sendable {
 
     private func end(_ direction: Direction) -> Position? {
         if unreadOnly {
-            func open(_ p: Position) -> Bool { route.contains(item(at: p).id) && threads[p.thread].move == nil }
-            return direction == .forward ? arrivalOrder.last(where: open) : arrivalOrder.first(where: open)
+            return direction == .forward ? arrivalOrder.last(where: isStop) : arrivalOrder.first(where: isStop)
         }
-        guard direction == .backward else { return threads.firstIndex { $0.move == nil }.map { Position(thread: $0, message: 0) } }
-        return threads.lastIndex { $0.move == nil }.map { Position(thread: $0, message: threads[$0].messages.count - 1) }
+        return direction == .forward ? arrivalOrder.last : arrivalOrder.first
     }
 
     public mutating func moveToEnd(_ direction: Direction) {
@@ -378,6 +374,6 @@ public struct Inbox: Sendable {
         anchor = nil
         let back: Direction = heading == .forward ? .backward : .forward
         if let next = neighbor(heading, leaving: true) ?? neighbor(back, leaving: true), next.thread != focus.thread { move(to: next) }
-        else if let next = neighborThread(heading) ?? neighborThread(back) { move(to: next) }
+        else if let next = neighborThread(heading, leaving: true) ?? neighborThread(back, leaving: true) { move(to: next) }
     }
 }

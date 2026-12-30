@@ -3,6 +3,10 @@
     "date": "2026-12-30",
     "notes": [
       {
+        "title": "Nothing in Unread is jumped over",
+        "text": "J and K now stop at every thread in Unread, including those you’ve deleted, archived, pushed, marked as spam or read. Go back to one and press the same key again to undo it. They stay in the list until you press $."
+      },
+      {
         "title": "Wait for a reply",
         "text": "Press P when the latest message in a thread is yours, sent or queued, and pick when you want to hear back by. If nobody replies in time, the thread comes back on top of Unread, marked No reply. Out-of-office replies don’t count."
       },
@@ -16,7 +20,7 @@
       },
       {
         "title": "Push to later",
-        "text": "Press P to set a thread aside until a time you pick or type, such as “fri 2pm”. It comes back on top at that time, or earlier if someone replies. ⇧P lists pushed threads and those waiting for a reply."
+        "text": "Press P to set a thread aside until a time you pick or type, such as “fri 2pm”. It stays in the list with its date until you press $, and P takes it back. Then it comes back on top at that time, or earlier if someone replies. ⇧P lists pushed threads and those waiting for a reply."
       },
       {
         "title": "One thread at a time",

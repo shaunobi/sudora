@@ -124,7 +124,7 @@ private struct LaterMark: View {
 
     private var text: String {
         switch later {
-        case .pushed: "Pushed"
+        case .pushed(let date): "Pushed until " + MailDate.brief(date)
         case .returned: "Returned"
         case .waiting(let date): "Waiting until " + MailDate.brief(date)
         case .unanswered: "No reply"
@@ -133,7 +133,7 @@ private struct LaterMark: View {
 
     private var help: String {
         switch later {
-        case .pushed: "Pushed to a later date."
+        case .pushed(let date): "Comes back \(MailDate.later(date)), or when someone replies. Press P to take it back."
         case .returned: "Back from later. Press U when you’re done with it, or P to push it again."
         case .waiting(let date): "Comes back if there’s no reply by \(MailDate.later(date)). Press P to change the date."
         case .unanswered: "Nobody replied in time. Press U when you’re done with it, or P to wait again."

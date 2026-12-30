@@ -47,7 +47,7 @@ Drag the space between the list and the reader to resize them. Double-click it t
 
 Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read. In the list, the dot shows the number of unread messages when there are two or more, and a plus sign above 9. Queueing a reply or forward also marks the message you answered or forwarded read.
 
-Press P to push a thread to a later date. Pick a time or type one, such as “fri 2pm”, “3 days” or “jan 5”. The thread leaves the list right away and comes back on top, marked Returned, at that time, or earlier if someone replies. U takes the mark off. Dates without a time mean 8 AM. Pushed threads stay in the inbox on the server, so other Macs and mail apps still show them.
+Press P to push a thread to a later date. Pick a time or type one, such as “fri 2pm”, “3 days” or “jan 5”. It stays in the list with its date, and P takes it back, until you press **$**. It comes back on top, marked Returned, at that time, or earlier if someone replies. The date is saved right away, so if you quit first the thread is out of the list when you reopen Sudora. U takes the mark off. Dates without a time mean 8 AM. Pushed threads stay in the inbox on the server, so other Macs and mail apps still show them.
 
 When the latest message in a thread is yours, sent or queued, P waits for a reply instead. Pick when you want to hear back by. The thread keeps its place, marked with the date it’s waiting until, and shows in All even if you’ve archived it. A reply ends the wait and arrives like any new mail. Out-of-office replies don’t count. If nobody has replied by then, the thread comes back on top of Unread, marked No reply. Press U when you’re done with it, or P to wait again.
 
@@ -63,7 +63,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 
 | Keys | Action |
 | --- | --- |
-| K / J | Next unread message or draft, up the list / back down. Shift jumps a thread. Hold to keep moving. |
+| K / J | Next unread message or draft, up the list / back down. Threads you’ve archived, deleted, pushed or marked as spam stay in the path until you save. Shift jumps a thread. Hold to keep moving. |
 | Tab / ⇧Tab | Next / previous inbox with unread mail. |
 | Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
@@ -71,7 +71,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
 | U | Mark read or unread. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
-| P · ⇧P | Push the thread to a later date, or wait for a reply if the latest message is yours. See pushed and waiting threads and bring one back. |
+| P · ⇧P | Push the thread to a later date, or wait for a reply if the latest message is yours. P again takes a push back. See pushed and waiting threads and bring one back. |
 | ⌘Z | Undo. |
 | $ | Review, then save changes and send waiting messages. |
 | C · R · A · F | New message, reply, reply all, forward. |

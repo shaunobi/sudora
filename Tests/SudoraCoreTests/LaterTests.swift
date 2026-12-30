@@ -139,6 +139,21 @@ final class LaterTests: XCTestCase {
         XCTAssertFalse(inbox.thread.queued)
     }
 
+    func testPushedThreadStaysInThePath() throws {
+        var rows = try SampleMail().threads
+        let id = try XCTUnwrap(rows.firstIndex { $0.id == "contract" })
+        rows[id].later = .pushed(until: .distantFuture)
+        var list = UnreadFilter()
+        var inbox = try XCTUnwrap(Inbox(threads: list.threads(rows), unreadOnly: true))
+        XCTAssertEqual(inbox.message.id, "training-1")
+        inbox.decide(.delete)
+        XCTAssertNotEqual(inbox.thread.id, "contract", "Deleting moves on to a thread that hasn’t been handled.")
+        XCTAssertTrue(inbox.step(.backward))
+        XCTAssertEqual(inbox.thread.id, "contract", "J goes back to the pushed thread.")
+        XCTAssertTrue(inbox.step(.backward))
+        XCTAssertEqual(inbox.message.id, "training-1")
+    }
+
     func testTypedDates() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
