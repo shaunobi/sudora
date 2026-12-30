@@ -163,6 +163,7 @@ struct ThreadList: View {
     @ObservedObject var mail: MailStore
     @State private var visible = CGRect.zero
     @State private var position = ScrollPosition()
+    @State private var revealing: Task<Void, Never>?
     private static let inset: CGFloat = 7
 
     private var drawn: Range<Int> {
@@ -191,18 +192,38 @@ struct ThreadList: View {
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { old, new in
             visible = new
-            if old.height == 0 { reveal() }
+            if old.height != new.height { reveal() }
         }
+        .onAppear { reveal() }
         .onChange(of: inbox.thread.id) { reveal() }
+        .onChange(of: inbox.threadIndex) { old, _ in if destination(old, margin: 0) == nil { reveal() } }
         .onChange(of: mail.revealList) { reveal() }
     }
 
+    private func destination(_ index: Int, margin: Int) -> CGFloat? {
+        let top = CGFloat(max(0, index - margin)) * ThreadRow.height
+        let bottom = CGFloat(min(inbox.threads.count, index + margin + 1)) * ThreadRow.height + 2 * Self.inset
+        if top < visible.minY - 1 { return top }
+        return bottom > visible.maxY + 1 ? bottom - visible.height : nil
+    }
+
     private func reveal() {
-        guard visible.height > 0 else { return }
-        let top = CGFloat(inbox.threadIndex) * ThreadRow.height
-        let bottom = top + ThreadRow.height + 2 * Self.inset
-        if top < visible.minY { position.scrollTo(y: top) }
-        else if bottom > visible.maxY { position.scrollTo(y: bottom - visible.height) }
+        revealing?.cancel()
+        guard !settle() else { return }
+        revealing = Task {
+            for delay in [20, 50, 100, 200, 400] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                if Task.isCancelled || settle() { return }
+            }
+        }
+    }
+
+    private func settle() -> Bool {
+        guard visible.height > 0 else { return false }
+        let margin = visible.height > 3 * ThreadRow.height + 2 * Self.inset ? 1 : 0
+        guard let y = destination(inbox.threadIndex, margin: margin) else { return true }
+        position.scrollTo(y: y)
+        return false
     }
 }
 
