@@ -39,7 +39,7 @@ Every push to `main` that changes more than documents is tested, signed, checked
 
 The main list holds your conversations, newest on top: the inbox, plus threads you started that nobody has answered yet. **Triage** shows only the threads that are unread when Sudora opens and starts on the oldest unread message. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. The unread number above the list is also on the Dock icon. In other folders, press ⌥T to list only unread threads.
 
-Sudora sorts the main list into inboxes by itself. **All** holds everything and **Important** holds conversations with people you write to. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. A thread can be both important and a company’s. Triage shows only the inboxes that have something in them. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
+Sudora sorts the main list into inboxes by itself. **Unread** comes first and is the only one limited to unread mail. It’s the Triage list, and **All** takes its place while you read through. **Sent** holds every thread you’ve written in, including those no longer in the inbox. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. These list all their mail in the inbox, read and unread, with the number unread. Tab stops at Unread, Sent and the inboxes that have a thread in the unread list. Click any other, or press G and type its name. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
 
 Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 
@@ -58,7 +58,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | Keys | Action |
 | --- | --- |
 | K / J | Next message up / previous message down. Shift jumps a thread. Hold to keep moving. |
-| Tab / ⇧Tab | Next / previous inbox. |
+| Tab / ⇧Tab | Next / previous inbox with unread mail. |
 | Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
 | Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. Option pages without leaving the message you’re on. |
@@ -73,7 +73,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | ⌘B · ⌘I · ⌘U · ⇧⌘X | Bold, italic, underline, strikethrough. |
 | ⇧⌘7 · ⇧⌘8 · ⌘K | Numbered list, bulleted list, link. Tab and ⇧Tab change a list item’s level. |
 | ⌥T · ⌥R | Show only unread threads, show every thread. |
-| / · G · ⌘R | Search all mail, go to a folder or draft, check for mail. |
+| / · G · ⌘R | Search all mail, go to an inbox, folder or draft, check for mail. |
 | V · O · I | Load images in this message, open the attachment, show the sending app. |
 | ⌘K or ? | Every command. |
 

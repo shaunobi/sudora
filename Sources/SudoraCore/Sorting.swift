@@ -5,7 +5,7 @@ public struct MailInbox: Identifiable, Hashable, Sendable {
     public let name: String
 
     public static let all = Self(id: "all", name: "All")
-    public static let important = Self(id: "important", name: "Important")
+    public static let sent = Self(id: "sent", name: "Sent")
     public static let newsletters = Self(id: "newsletters", name: "Newsletters")
     public static let notifications = Self(id: "notifications", name: "Notifications")
     public static let other = Self(id: "other", name: "Other")
@@ -13,22 +13,24 @@ public struct MailInbox: Identifiable, Hashable, Sendable {
 
 public struct Sorting: Sendable {
     public var inboxes: [MailInbox] = [.all]
+    public var sentOnly: Set<String> = []
     var places: [String: Set<String>] = [:]
 
     public init() {}
 
     public func holds(_ thread: String, in inbox: MailInbox) -> Bool {
-        inbox == .all || places[thread]?.contains(inbox.id) == true
+        if inbox != .sent, sentOnly.contains(thread) { return false }
+        return inbox == .all || places[thread]?.contains(inbox.id) == true
     }
 
     public func occupied(by threads: [MailThread], keeping current: MailInbox) -> [MailInbox] {
         let used = threads.reduce(into: Set<String>()) { $0.formUnion(places[$1.id] ?? []) }
-        return inboxes.filter { [.all, .important, current].contains($0) || used.contains($0.id) }
+        return inboxes.filter { [.all, .sent, current].contains($0) || used.contains($0.id) }
     }
 
     public func unread(in threads: [MailThread]) -> [String: Int] {
         var counts: [String: Int] = [:]
-        for thread in threads {
+        for thread in threads where !sentOnly.contains(thread.id) {
             let unread = thread.messages.count(where: \.unread)
             guard unread > 0 else { continue }
             counts[MailInbox.all.id, default: 0] += unread

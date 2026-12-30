@@ -49,10 +49,10 @@ final class SortingTests: XCTestCase {
         received += exchange(with: "kim@studio.example")
         received.append(mail("once", from: "ann@stranger.example", to: own, daysAgo: 1))
         let (sorting, threads, _) = try await sort(received)
-        XCTAssertEqual(sorting.inboxes.map(\.name), ["All", "Important", "Atlas Roofing", "Newsletters", "Notifications", "Other"])
+        XCTAssertEqual(sorting.inboxes.map(\.name), ["All", "Sent", "Atlas Roofing", "Newsletters", "Notifications", "Other"])
         let client = threads.filter { sorting.holds($0.id, in: sorting.inboxes[2]) }
         XCTAssertEqual(client.count, 4)
-        XCTAssertTrue(client.allSatisfy { sorting.holds($0.id, in: .important) }, "A client’s thread can also be important.")
+        XCTAssertTrue(client.allSatisfy { sorting.holds($0.id, in: .sent) }, "A thread you answered is also in Sent.")
     }
 
     func testEveryReceivedThreadHasAnInboxBesidesAll() async throws {
@@ -67,9 +67,24 @@ final class SortingTests: XCTestCase {
         for i in 0..<12 { received.append(mail("report-\(i)", from: "reports@studio.example", to: own, daysAgo: 1)) }
         let (sorting, threads, _) = try await sort(received)
         func count(_ inbox: MailInbox) -> Int { threads.count { sorting.holds($0.id, in: inbox) } }
-        XCTAssertEqual([MailInbox.all, .important, .newsletters, .notifications, .other].map(count), [21, 5, 1, 14, 1])
-        XCTAssertEqual(sorting.unread(in: threads)[MailInbox.other.id], 1)
-        XCTAssertEqual(sorting.occupied(by: [], keeping: .other), [.all, .important, .other])
+        XCTAssertEqual([MailInbox.all, .sent, .newsletters, .notifications, .other].map(count), [21, 4, 1, 14, 6])
+        XCTAssertEqual(sorting.unread(in: threads)[MailInbox.other.id], 6)
+        XCTAssertEqual(sorting.occupied(by: [], keeping: .other), [.all, .sent, .other])
+    }
+
+    func testSentHoldsAnsweredThreadsThatLeftTheInbox() async throws {
+        let elena = "elena@atlasroofing.example"
+        let received: [Arrival] = [mail("kept", from: elena, to: own, daysAgo: 3), mail("kept", from: own, to: elena, daysAgo: 2),
+                                   mail("gone", from: elena, to: own, daysAgo: 5), mail("gone", from: own, to: elena, daysAgo: 4)]
+        var (sorting, _, database) = try await sort(received.filter { $0.key != "m3" })
+        let folders = try await database.folders()
+        let main = try await database.threads(in: folders[0])
+        let sent = try await database.sentThreads(besides: main)
+        XCTAssertEqual(main.count, 1, "An answered thread that left the inbox isn’t in the main list.")
+        XCTAssertEqual(sent.map { $0.messages.map(\.id) }, [["m4"]])
+        sorting.sentOnly = Set(sent.map(\.id))
+        XCTAssertTrue((main + sent).allSatisfy { sorting.holds($0.id, in: .sent) })
+        XCTAssertFalse(sorting.holds(sent[0].id, in: .all))
     }
 
     func testSavedMailIsSortedOnce() async throws {

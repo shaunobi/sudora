@@ -117,8 +117,18 @@ struct PushedChooser: View {
 struct FolderChooser: View {
     @ObservedObject var mail: MailStore
 
+    private var inboxes: [Choice] {
+        mail.inboxes.filter { ![.all, .sent].contains($0) }.map { inbox in
+            let unread = mail.unread[inbox.id] ?? 0
+            return Choice(id: "inbox " + inbox.id, title: inbox.name, detail: unread > 0 ? "\(unread.formatted()) unread" : "") {
+                mail.panel = nil
+                mail.show(inbox)
+            }
+        }
+    }
+
     var body: some View {
-        Chooser(prompt: "Go to a folder or unsent draft", choices: mail.folders.map { folder in
+        Chooser(prompt: "Go to an inbox, folder or unsent draft", choices: inboxes + mail.folders.map { folder in
             Choice(id: "folder \(folder.id)", title: folder.name, detail: "") { mail.go(to: folder) }
         } + mail.drafts.filter { [.writing, .waiting].contains($0.status) }.map { draft in
             Choice(id: draft.id.uuidString, title: draft.subject.isEmpty ? "(No subject)" : draft.subject, detail: draft.status == .waiting ? "Waiting to send" : "Unsent draft") { mail.write(draft) }

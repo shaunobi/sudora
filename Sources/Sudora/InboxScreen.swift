@@ -83,7 +83,7 @@ struct InboxScreen: View {
             }
             if mail.phase == .sample { Button("Sign in…") { mail.leaveSample() } }
             Picker("Navigation", selection: Binding(
-                get: { mail.navigation },
+                get: { mail.mode },
                 set: { mail.perform($0 == .readThrough ? .startReadThrough : .startTriage) }
             )) {
                 Text("Triage").tag(Inbox.Navigation.triage)
@@ -91,7 +91,7 @@ struct InboxScreen: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .help("Triage lists unread threads and keeps them until you save with $. Read through lists every thread by date.")
+            .help("Triage lists unread threads and keeps them until you save with $. Read through lists every thread by date. The other tabs always list every thread.")
             if mail.queued > 0 {
                 Button { mail.perform(.save) } label: {
                     Text("Save \(mail.queued.formatted())  $").fontWeight(.semibold).foregroundStyle(Color.ink)
@@ -250,19 +250,31 @@ struct InboxScreen: View {
 @MainActor
 private struct InboxTabs: View {
     @ObservedObject var mail: MailStore
+    @State private var position = ScrollPosition()
+    @State private var frames: [String: CGRect] = [:]
+    @State private var width: CGFloat = 0
+    @State private var content: CGFloat = 0
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(mail.inboxes) { inbox in
-                        InboxTab(name: inbox.name, unread: mail.unread[inbox.id] ?? 0, selected: inbox == mail.open) { mail.show(inbox) }
-                    }
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(mail.inboxes) { inbox in
+                    InboxTab(name: mail.name(inbox), unread: mail.unread[inbox.id] ?? 0, selected: inbox == mail.open) { mail.show(inbox) }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { frames[inbox.id] = $0 }
                 }
-                .padding(.horizontal, 14)
             }
-            .scrollIndicators(.never)
-            .onChange(of: mail.open) { _, open in withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(open.id, anchor: .center) } }
+            .padding(.horizontal, 14)
+            .coordinateSpace(.named("tabs"))
+        }
+        .scrollIndicators(.never)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGSize.self) { CGSize(width: $0.containerSize.width, height: $0.contentSize.width) } action: { _, new in
+            (width, content) = (new.width, new.height)
+        }
+        .onChange(of: mail.open) { _, open in
+            guard let frame = frames[open.id] else { return }
+            let x = min(max(0, frame.midX - width / 2), max(0, content - width))
+            withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(x: x) }
         }
         .padding(.bottom, 12)
     }

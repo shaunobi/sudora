@@ -299,13 +299,15 @@ public actor MailDatabase {
         FROM messages m JOIN folders f ON f.id=m.folder WHERE m.deleted=0 AND f.role IN ('inbox','sent') GROUP BY m.thread
         """, map: { (thread: String($0.int(0)), replied: $0.bool(1), person: $0.bool(2), known: $0.bool(3),
                      newsletter: $0.bool(4), machine: $0.bool(5), started: $0.bool(6)) }) {
-            if row.replied && row.person || row.known { sorting.places[row.thread, default: []].insert(MailInbox.important.id) }
             if sorting.places[row.thread] == nil, !row.started {
-                sorting.places[row.thread] = [(row.newsletter ? MailInbox.newsletters : row.machine ? .notifications : .other).id]
+                let personal = row.replied && row.person || row.known
+                let place: MailInbox = personal ? .other : row.newsletter ? .newsletters : row.machine ? .notifications : .other
+                sorting.places[row.thread] = [place.id]
             }
+            if row.replied { sorting.places[row.thread, default: []].insert(MailInbox.sent.id) }
         }
         let found: [MailInbox] = clients.map { MailInbox(id: $0, name: companies[$0] ?? $0) }
-        sorting.inboxes = [.all, .important]
+        sorting.inboxes = [.all, .sent]
         sorting.inboxes += found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         sorting.inboxes += [.newsletters, .notifications, .other]
         return sorting
@@ -349,6 +351,17 @@ public actor MailDatabase {
             try Self.message(row, movable: (row.int(1) == folder.id || !row.bool(16)) && ![.trash, .drafts].contains(folder.role))
         }
         return Self.group(rows, later: folder.role == .inbox ? try later(now) : [:])
+    }
+
+    public func sentThreads(besides shown: [MailThread]) throws -> [MailThread] {
+        let rows = try db.rows("""
+        SELECT \(Self.columns) FROM \(Self.joins) WHERE m.deleted=0 AND f.role NOT IN ('trash','junk','drafts')
+        AND m.thread IN (SELECT m.thread FROM messages m JOIN folders f ON f.id=m.folder WHERE m.deleted=0 AND f.role='sent')
+        AND m.thread NOT IN (SELECT m.thread FROM messages m JOIN folders f ON f.id=m.folder WHERE m.deleted=0 AND f.role='inbox')
+        ORDER BY m.date DESC
+        """) { row in try Self.message(row, movable: ["other", "archive"].contains(row.text(15))) }
+        let known = Set(shown.map(\.id))
+        return Self.group(rows, later: [:]).filter { !known.contains($0.id) }
     }
 
     public func search(_ text: String, now: Date = .now) throws -> [MailThread] {

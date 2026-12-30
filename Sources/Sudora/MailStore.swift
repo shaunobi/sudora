@@ -124,7 +124,9 @@ enum MailPanel: Identifiable {
     private var isMainList: Bool { phase == .sample || !searching && folder?.role == .inbox }
     var isModal: Bool { panel != nil || question != nil }
 
-    var unreadOnly: Bool { triaging && navigation == .triage && !searching }
+    var unreadOnly: Bool { triaging && mode == .triage && !searching }
+    var mode: Inbox.Navigation { open == .all ? navigation : .readThrough }
+    func name(_ inbox: MailInbox) -> String { inbox == .all && navigation == .triage ? "Unread" : inbox.name }
 
     private func open() async {
         do {
@@ -283,19 +285,22 @@ enum MailPanel: Identifiable {
                     var rows: [MailThread] = searching ? try await database.search(query)
                         : place == nil ? [] : try await database.threads(in: place!)
                     let count = try await database.changes().count
-                    let sorting = try await database.sorting(own: own.email)
+                    var sorting = try await database.sorting(own: own.email)
+                    let isMain = !searching && place?.role == .inbox
+                    let sent = isMain && sorting.inboxes.contains(.sent) ? try await database.sentThreads(besides: rows) : []
+                    sorting.sentOnly = Set(sent.map(\.id))
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
                     for draft in drafts where draft.status == .sent {
                         if try await database.contains(draft.key(own: own.email)) { discard(draft.id) }
                     }
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
-                    if !searching, place?.role == .inbox {
+                    if isMain {
                         pushed = rows.filter { $0.pushedUntil != nil }.sorted { $0.pushedUntil! < $1.pushedUntil! }
                         rows.removeAll { $0.pushedUntil != nil }
                         waitForNextReturn()
                     }
-                    let all = rows.adding(drafts, own: own, startingThreads: !searching && place?.role == .inbox)
-                    let shown = searching ? all : place.map { listed(all, in: $0.id) } ?? all
+                    let all = rows.adding(drafts, own: own, startingThreads: isMain) + sent
+                    let shown = searching || isMain ? all : place.map { listed(all, in: $0.id) } ?? all
                     self.folders = folders
                     if folder == nil { folder = place }
                     changed = count
@@ -359,22 +364,33 @@ enum MailPanel: Identifiable {
     }
 
     private var canPush: Bool {
-        guard phase == .ready, isMainList, let thread = inbox?.thread else { return false }
+        guard phase == .ready, isMainList, let thread = inbox?.thread, !sorting.sentOnly.contains(thread.id) else { return false }
         return thread.move == nil && !thread.messages.contains { $0.draft != nil }
     }
 
     private func listed(_ rows: [MailThread], in folder: Int64) -> [MailThread] {
+        let unread = keptUnread(rows, in: folder)
+        return unreadOnly ? unread : rows
+    }
+
+    private func keptUnread(_ rows: [MailThread], in folder: Int64) -> [MailThread] {
         var list = listsAreFixed || phase == .sample ? lists[folder] ?? UnreadFilter() : UnreadFilter()
         let unread = list.threads(rows)
         lists[folder] = list
-        return unreadOnly ? unread : rows
+        return unread
     }
 
     private var sorted: Bool { phase == .ready && isMainList }
 
+    private func rows(in inbox: MailInbox) -> [MailThread] {
+        let rows = everything.filter { sorting.holds($0.id, in: inbox) }
+        return inbox == .all && unreadOnly ? keptUnread(rows, in: folder?.id ?? 0) : rows
+    }
+
     private func gather(_ rows: [MailThread]) {
         everything = rows
         positions = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        inboxes = sorted ? sorting.occupied(by: rows, keeping: open) : []
         count()
     }
 
@@ -385,12 +401,14 @@ enum MailPanel: Identifiable {
 
     private func count() {
         unread = sorted ? sorting.unread(in: everything) : [:]
-        inboxes = sorted ? sorting.occupied(by: everything, keeping: open) : []
     }
 
     private func turn(_ step: Int) {
-        guard let i = inboxes.firstIndex(of: open), inboxes.count > 1 else { return }
-        show(inboxes[(i + step + inboxes.count) % inboxes.count])
+        guard sorted else { return }
+        let waiting = keptUnread(everything.filter { sorting.holds($0.id, in: .all) }, in: folder?.id ?? 0)
+        let stops = sorting.occupied(by: waiting, keeping: open)
+        guard let i = stops.firstIndex(of: open), stops.count > 1 else { return }
+        show(stops[(i + step + stops.count) % stops.count])
     }
 
     func show(_ next: MailInbox) {
@@ -400,10 +418,10 @@ enum MailPanel: Identifiable {
         visited[open] = inbox
         source += 1
         open = next
-        let rows = everything.filter { sorting.holds($0.id, in: next) }
+        let rows = rows(in: next)
         var value = visited[next]
         if value == nil || !value!.refresh(rows, unreadOnly: unreadOnly) {
-            value = Inbox(threads: rows, navigation: navigation, unreadOnly: unreadOnly)
+            value = Inbox(threads: rows, navigation: mode, atOldestUnread: next != .sent, unreadOnly: unreadOnly)
         }
         anchor = nil
         contents = [:]
@@ -420,11 +438,12 @@ enum MailPanel: Identifiable {
         if let arriving, sorted, let thread = all.first(where: { $0.messages.contains { $0.id == arriving } }),
            !sorting.holds(thread.id, in: open) { open = .all }
         gather(all)
-        let rows = sorted ? all.filter { sorting.holds($0.id, in: open) } : all
+        if sorted { _ = keptUnread(all.filter { sorting.holds($0.id, in: .all) }, in: folder?.id ?? 0) }
+        let rows = sorted ? rows(in: open) : all
         var next = inbox
         defer { startingOver = false }
         if next == nil || !next!.refresh(rows, unreadOnly: unreadOnly, startingOver: startingOver) {
-            next = Inbox(threads: rows, navigation: searching ? .readThrough : navigation, atOldestUnread: !searching,
+            next = Inbox(threads: rows, navigation: searching ? .readThrough : mode, atOldestUnread: !searching && open != .sent,
                          unreadOnly: unreadOnly)
             if let next { reader.reveal(next.message.id, at: .top) }
             revealList += 1
@@ -580,6 +599,7 @@ enum MailPanel: Identifiable {
         UserDefaults.standard.set(next.rawValue, forKey: Self.navigationKey)
         if next == .triage { triaging = true }
         if searching { endSearch(); return }
+        if open != .all { show(MailInbox.all); return }
         if var value = inbox {
             value.navigate(next)
             update(value)
