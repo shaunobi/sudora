@@ -24,6 +24,7 @@ public struct CalendarChange: Codable, Equatable, Identifiable, Sendable {
     public var tellsGuests = true
     public internal(set) var saved = false
     public internal(set) var posts: [Post] = []
+    public internal(set) var googleTells: [Address]?
     public internal(set) var warning: String?
     public var id: String { uid }
 
@@ -55,7 +56,7 @@ public struct CalendarUpdate: Identifiable, Equatable, Sendable {
 
 actor CalendarDatabase {
     struct Entry: Sendable {
-        let url: URL, calendar: URL, tag: String, text: String
+        let url: URL, calendar: URL, tag: String, text: String, saved: Date
     }
 
     private let db: SQLite
@@ -79,6 +80,9 @@ actor CalendarDatabase {
         CREATE TABLE IF NOT EXISTS notices(key TEXT PRIMARY KEY, value BLOB);
         CREATE TABLE IF NOT EXISTS dismissed(id TEXT PRIMARY KEY);
         """)
+        if try db.rows("SELECT 1 FROM pragma_table_info('files') WHERE name='saved'", map: { $0.int(0) }).isEmpty {
+            try db.script("ALTER TABLE files ADD COLUMN saved REAL; UPDATE files SET tag=''; UPDATE calendars SET synced=NULL;")
+        }
     }
 
     func value<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T? {
@@ -98,18 +102,18 @@ actor CalendarDatabase {
         try db.rows("SELECT value FROM calendars ORDER BY position") { try JSONDecoder().decode(CalendarInfo.self, from: $0.data(0)) }
     }
 
-    func setCalendars(_ found: [CalendarInfo]) throws {
+    func setCalendars(_ found: [CalendarInfo], account: String, at place: Int) throws {
         try db.transaction {
-            let old = Dictionary(uniqueKeysWithValues: try calendars().map { ($0.url, $0) })
+            let old = Dictionary(uniqueKeysWithValues: try calendars().filter { $0.account == account || $0.account == nil && place == 0 }.map { ($0.url, $0) })
             for (url, _) in old where !found.contains(where: { $0.url == url }) {
                 try db.run("DELETE FROM files WHERE calendar=?", url.absoluteString)
                 try db.run("DELETE FROM calendars WHERE url=?", url.absoluteString)
             }
             for (i, item) in found.enumerated() {
                 var item = item
-                item.visible = old[item.url]?.visible ?? true
+                (item.visible, item.account) = (old[item.url]?.visible ?? true, account)
                 try db.run("INSERT INTO calendars VALUES(?,?,?,NULL) ON CONFLICT(url) DO UPDATE SET position=excluded.position, value=excluded.value",
-                           item.url.absoluteString, i, JSONEncoder().encode(item))
+                           item.url.absoluteString, place * 1000 + i, JSONEncoder().encode(item))
             }
         }
     }
@@ -139,8 +143,9 @@ actor CalendarDatabase {
         }
         try db.transaction {
             for (copy, meeting, span, waiting, words) in rows {
-                try db.run("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?)", copy.url.absoluteString, calendar.absoluteString, copy.tag,
-                           meeting.uid, span.start.timeIntervalSince1970, min(span.end, .distantFuture).timeIntervalSince1970, waiting, words, copy.text)
+                try db.run("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?)", copy.url.absoluteString, calendar.absoluteString, copy.tag,
+                           meeting.uid, span.start.timeIntervalSince1970, min(span.end, .distantFuture).timeIntervalSince1970, waiting, words, copy.text,
+                           copy.saved?.timeIntervalSince1970 ?? 0)
             }
         }
     }
@@ -149,10 +154,10 @@ actor CalendarDatabase {
         try db.transaction { for url in urls { try db.run("DELETE FROM files WHERE url=?", url.absoluteString) } }
     }
 
-    private static let columns = "url, calendar, tag, value"
+    private static let columns = "url, calendar, tag, value, saved"
 
     private func entry(_ row: SQLite.Row) -> Entry {
-        Entry(url: URL(string: row.text(0))!, calendar: URL(string: row.text(1))!, tag: row.text(2), text: row.text(3))
+        Entry(url: URL(string: row.text(0))!, calendar: URL(string: row.text(1))!, tag: row.text(2), text: row.text(3), saved: Date(timeIntervalSince1970: row.double(4)))
     }
 
     func entries(_ uid: String) throws -> [Entry] {
@@ -168,7 +173,7 @@ actor CalendarDatabase {
         let words = text.lowercased().split(separator: " ").map(String.init)
         guard !words.isEmpty else { return [] }
         return try db.rows("SELECT \(Self.columns), words FROM files WHERE instr(words, ?)>0 ORDER BY finish DESC LIMIT 400", words[0]) { row in
-            (self.entry(row), row.text(4))
+            (self.entry(row), row.text(5))
         }.filter { item in words.allSatisfy(item.1.contains) }.map(\.0)
     }
 

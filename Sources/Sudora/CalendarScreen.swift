@@ -159,7 +159,7 @@ struct CalendarScreen: View {
                 Image(systemName: "calendar").font(.system(size: 40)).foregroundStyle(Color.deepTurquoise)
                 Text("Connect a calendar").font(.title2.bold())
                 Text("Works with ownCloud, Nextcloud and other CalDAV servers.").foregroundStyle(.secondary)
-                Button("Connect…") { mail.panel = .calendar }.buttonStyle(.borderedProminent).disabled(mail.phase == .opening)
+                Button("Connect…") { calendar.panel = .connect }.buttonStyle(.borderedProminent).disabled(mail.phase == .opening)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -181,6 +181,9 @@ struct CalendarScreen: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Calendars").font(.headline)
                         ForEach(calendar.calendars) { info in
+                            if !calendar.others.isEmpty, info.account != calendar.calendars.prefix(while: { $0.id != info.id }).last?.account {
+                                Text(calendar.others.first { $0.id == info.account }?.user ?? calendar.mail.calendar?.user ?? "").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                            }
                             Button { calendar.toggle(info) } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: info.visible ? "checkmark.square.fill" : "square").foregroundStyle(calendar.color(info.url))

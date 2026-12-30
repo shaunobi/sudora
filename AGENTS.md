@@ -16,11 +16,11 @@
 - Be opinionated. Offer one workflow instead of settings that accommodate others.
 - AI is built in, with no on/off switch. Set minimum requirements instead: Apple silicon and the ability to run local models with MLX.
 - The first version has no models. It records decisions on the Mac so later models have something to learn from.
-- Newest mail is on top. There is no other sorting.
+- Newest mail is on top. There is no other sorting. A thread that returns from a later date counts as new at that time.
 - Moving through mail never marks it read. U does, and pressing it again marks the message unread. A filled dot means unread and an outlined dot means read, and nothing else marks mail as read.
 - Think in threads. The main list is the inbox plus threads the user started, always by date. There is no title on it and no separate place for unsent mail.
 - Mail is sorted into inboxes automatically, with no manual labels. All comes first, then Important, companies, Newsletters, Notifications and Other. Tab and Shift+Tab move between them. Sorting never changes mail on the server.
-- The Triage list is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved.
+- The Triage list is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved, except threads pushed to a later date.
 - Changes, new messages and invitation replies reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.
 

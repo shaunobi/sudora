@@ -21,7 +21,7 @@ enum MailAction: CaseIterable {
     case nextInbox, previousInbox
     case pageDown, pageUp, jumpDown, jumpUp, down, up, freePageDown, freePageUp
     case listDown, listUp, listPageDown, listPageUp
-    case toggleRead, archive, delete, spam, undo, save
+    case toggleRead, push, pushed, archive, delete, spam, undo, save
     case compose, edit, reply, replyAll, forwardMail
     case images, openAttachment, accept, decline, sender
     case search, folders, startReadThrough, startTriage, refresh, commands, calendar, changeSignIn, removeAccount
@@ -72,6 +72,8 @@ enum MailAction: CaseIterable {
         case .listPageDown: Spec(.list, "Page thread list down")
         case .listPageUp: Spec(.list, "Page thread list up")
         case .toggleRead: Spec(.message, "Mark read or unread", MailKey("U"))
+        case .push: Spec(.message, "Push thread to a later date…", MailKey("P"))
+        case .pushed: Spec(.mailbox, "Show pushed threads…", MailKey("P", shift: true))
         case .archive: Spec(.message, "Archive thread", MailKey("E"))
         case .delete: Spec(.message, "Delete thread or unsent message", MailKey("D"), MailKey("⌫"))
         case .spam: Spec(.message, "Mark thread as spam or not spam", MailKey("!"))
@@ -116,6 +118,6 @@ enum MailAction: CaseIterable {
     }
 
     var worksWithoutMail: Bool {
-        [.compose, .folders, .startReadThrough, .startTriage, .search, .refresh, .save, .commands, .calendar, .changeSignIn, .removeAccount].contains(self)
+        [.compose, .folders, .pushed, .startReadThrough, .startTriage, .search, .refresh, .save, .commands, .calendar, .changeSignIn, .removeAccount].contains(self)
     }
 }

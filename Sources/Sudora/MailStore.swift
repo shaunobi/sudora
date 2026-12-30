@@ -10,11 +10,13 @@ struct Sending: Identifiable {
 }
 
 enum MailPanel: Identifiable {
-    case commands, folders, evidence, calendar, review([QueuedChange], [Sending])
+    case commands, folders, push, pushed, evidence, calendar, review([QueuedChange], [Sending])
     var id: String {
         switch self {
         case .commands: "commands"
         case .folders: "folders"
+        case .push: "push"
+        case .pushed: "pushed"
         case .evidence: "evidence"
         case .calendar: "calendar"
         case .review: "review"
@@ -43,6 +45,8 @@ enum MailPanel: Identifiable {
     @Published private(set) var inboxes: [MailInbox] = []
     @Published private(set) var open = MailInbox.all
     @Published private(set) var unread: [String: Int] = [:]
+    @Published private(set) var pushed: [MailThread] = []
+    @Published private var lastPush: MailThread?
     @Published private(set) var contents: [String: MessageContent] = [:]
     @Published private(set) var inline: [String: [String: String]] = [:]
     @Published private(set) var imagesAllowed: Set<String> = []
@@ -91,6 +95,7 @@ enum MailPanel: Identifiable {
     private var polling: Task<Void, Never>?
     private var searchDelay: Task<Void, Never>?
     private var arrivalNotice: Task<Void, Never>?
+    private var returning: Task<Void, Never>?
     private var lists: [Int64: UnreadFilter] = [:]
     private var listsAreFixed = false
     private var startingOver = false
@@ -275,7 +280,7 @@ enum MailPanel: Identifiable {
                 do {
                     let folders = try await database.folders()
                     let place = folder ?? folders.first { $0.role == .inbox } ?? folders.first
-                    let rows: [MailThread] = searching ? try await database.search(query)
+                    var rows: [MailThread] = searching ? try await database.search(query)
                         : place == nil ? [] : try await database.threads(in: place!)
                     let count = try await database.changes().count
                     let sorting = try await database.sorting(own: own.email)
@@ -284,6 +289,11 @@ enum MailPanel: Identifiable {
                         if try await database.contains(draft.key(own: own.email)) { discard(draft.id) }
                     }
                     guard stamp == (edits, source) else { reloadAgain = true; continue }
+                    if !searching, place?.role == .inbox {
+                        pushed = rows.filter { $0.pushedUntil != nil }.sorted { $0.pushedUntil! < $1.pushedUntil! }
+                        rows.removeAll { $0.pushedUntil != nil }
+                        waitForNextReturn()
+                    }
                     let all = rows.adding(drafts, own: own, startingThreads: !searching && place?.role == .inbox)
                     let shown = searching ? all : place.map { listed(all, in: $0.id) } ?? all
                     self.folders = folders
@@ -297,6 +307,60 @@ enum MailPanel: Identifiable {
             } while reloadAgain
             reloading = false
         }
+    }
+
+    private func waitForNextReturn() {
+        returning?.cancel()
+        guard let next = pushed.first?.pushedUntil else { return }
+        returning = Task {
+            try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 0.5)))
+            if !Task.isCancelled { reload() }
+        }
+    }
+
+    private func setLater(_ thread: MailThread, _ until: Date?) {
+        edits += 1
+        pending = Task { [pending] in
+            await pending?.value
+            do { try await database?.push(thread, until: until) } catch { problem = "The date couldn’t be saved. " + error.localizedDescription }
+        }
+    }
+
+    func push(until: Date) {
+        panel = nil
+        guard canPush, var value = inbox else { return }
+        let thread = value.thread
+        value.decide(.push)
+        setLater(thread, until)
+        update(value)
+        lastPush = thread
+        status = "Pushed to " + MailDate.later(until)
+        gatherEdits(value.threads)
+        show(everything.filter { $0.id != thread.id })
+        reload()
+    }
+
+    func bringBack(_ thread: MailThread) {
+        panel = nil
+        setLater(thread, nil)
+        lastPush = nil
+        arriving = thread.messages[0].id
+        lists[folder?.id ?? 0]?.keep(thread)
+        reload()
+    }
+
+    private func undoPush(_ thread: MailThread) {
+        setLater(thread, thread.returned)
+        lastPush = nil
+        status = ""
+        arriving = thread.messages[0].id
+        lists[folder?.id ?? 0]?.keep(thread)
+        reload()
+    }
+
+    private var canPush: Bool {
+        guard phase == .ready, isMainList, let thread = inbox?.thread else { return false }
+        return thread.move == nil && !thread.messages.contains { $0.draft != nil }
     }
 
     private func listed(_ rows: [MailThread], in folder: Int64) -> [MailThread] {
@@ -391,6 +455,7 @@ enum MailPanel: Identifiable {
 
     private func switchSource() {
         source += 1
+        lastPush = nil
         inbox = nil
         (visited, everything, positions) = ([:], [], [:])
         anchor = nil
@@ -494,6 +559,7 @@ enum MailPanel: Identifiable {
     private func commit(_ next: inout Inbox) {
         let output = next.take()
         guard !output.edited.isEmpty || !output.decisions.isEmpty else { return }
+        lastPush = nil
         edits += 1
         let edited = Set(output.edited.map(\.id))
         gatherEdits(next.threads.filter { $0.messages.contains { edited.contains($0.id) } })
@@ -532,6 +598,8 @@ enum MailPanel: Identifiable {
         if phase == .sample, [.search, .folders, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
         if action == .save { return queued > 0 && !busy }
         if [.nextInbox, .previousInbox].contains(action) { return inboxes.count > 1 }
+        if action == .pushed { return phase == .ready && isMainList }
+        if action == .undo, lastPush != nil { return true }
         if action.worksWithoutMail { return true }
         guard let inbox else { return false }
         if action == .edit { return openDraft != nil }
@@ -541,6 +609,7 @@ enum MailPanel: Identifiable {
         }
         let content = contents[inbox.message.id]
         switch action {
+        case .push: return canPush
         case .toggleRead: return !inbox.message.sent
         case .archive: return inbox.canMove(.archive) && (searching || folder?.role != .archive)
         case .delete: return inbox.canMove(.delete)
@@ -625,6 +694,9 @@ enum MailPanel: Identifiable {
         switch action {
         case .commands: panel = .commands; return
         case .folders: panel = .folders; return
+        case .push: panel = .push; return
+        case .pushed: panel = .pushed; return
+        case .undo: if let lastPush { undoPush(lastPush); return }
         case .calendar: panel = .calendar; return
         case .changeSignIn: phase = .setup; return
         case .removeAccount: question = .removeAccount; return
@@ -679,7 +751,15 @@ enum MailPanel: Identifiable {
         case .returnToAnchor:
             if value.contextAnchorID == nil { endSearch(); return }
             value.returnToAnchor()
-        case .toggleRead: value.decide(.toggleRead)
+        case .toggleRead:
+            if value.thread.returned != nil {
+                let returned = value.thread
+                setLater(returned, nil)
+                value.settleReturned()
+                gatherEdits([value.thread])
+                if !value.message.unread { lastPush = returned; break }
+            }
+            value.decide(.toggleRead)
         case .archive: value.decide(.archive)
         case .delete: value.decide(.delete)
         case .spam: value.decide(folder?.role == .junk && !searching ? .notSpam : .spam)

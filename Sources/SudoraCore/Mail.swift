@@ -5,14 +5,18 @@ public struct MailThread: Identifiable, Equatable, Sendable {
     public let id: String
     public let subject: String
     public internal(set) var messages: [MailMessage]
+    public internal(set) var later: Later?
 
-    public init(id: String, subject: String, messages: [MailMessage]) {
+    public init(id: String, subject: String, messages: [MailMessage], later: Later? = nil) {
+        self.later = later
         self.id = id
         self.subject = subject
         self.messages = messages.sorted(by: MailMessage.newer)
     }
 
     public var queued: Bool { messages.contains(where: \.queued) }
+    public var pushedUntil: Date? { if case .pushed(let date) = later { date } else { nil } }
+    public var returned: Date? { if case .returned(let date) = later { date } else { nil } }
     public var move: Move? { messages.lazy.compactMap(\.move).first }
 }
 

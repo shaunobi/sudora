@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SudoraCore
 import SwiftUI
 
@@ -13,7 +14,9 @@ struct CalendarSheet: View {
         case .commands:
             Chooser(prompt: "Find a command", choices: CalendarAction.allCases.map { action in
                 Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: calendar.canPerform(action)) { calendar.choose { calendar.perform(action) } }
-            } + [Choice(id: "connect", title: "Connect a calendar…", detail: "") { calendar.choose { calendar.mail.panel = .calendar } }], close: close)
+            } + [Choice(id: "connect", title: "Connect a calendar account…", detail: "") { calendar.choose { calendar.panel = .connect } }]
+              + calendar.others.map { other in Choice(id: other.id, title: "Disconnect \(other.user)", detail: "") { calendar.choose { calendar.disconnect(other) } } }, close: close)
+        case .connect: ConnectCalendar(calendar: calendar)
         case .calendars:
             Chooser(prompt: "Show or hide a calendar", choices: calendar.calendars.map { info in
                 Choice(id: info.url.absoluteString, title: info.name, detail: info.visible ? "Shown" : "Hidden") { calendar.toggle(info) }
@@ -52,7 +55,7 @@ struct CalendarSheet: View {
                  : "Your calendar holds the same events more than once. Sudora keeps the newest copy of each and deletes the rest when you save with $. Nobody is notified. Undo takes this back.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if unclear > 0 {
-                Label("\(unclear.formatted()) \(unclear == 1 ? "event was" : "events were") left alone because \(unclear == 1 ? "its" : "their") copies have different dates. Open the event, check the date, then choose “Ignore the other copies”.",
+                Label("\(unclear.formatted()) \(unclear == 1 ? "event was" : "events were") left alone because \(unclear == 1 ? "its" : "their") copies have different dates or answers. If an event shows a warning, open it, check the date, then choose “Ignore the other copies”.",
                       systemImage: "exclamationmark.triangle.fill")
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -130,6 +133,13 @@ struct CalendarReview: View {
                 }
                 .padding(.top, 3)
             }
+            if let told = change.googleTells, !told.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Google emails these people about it", systemImage: "paperplane.fill").foregroundStyle(Color.deepTurquoise)
+                    Text("To " + told.map(\.full).joined(separator: ", ")).textSelection(.enabled)
+                }
+                .padding(.top, 3)
+            }
             if let warning = change.warning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Color.ink).padding(6).background(Color.amber.opacity(0.45), in: .rect(cornerRadius: 8))
@@ -154,5 +164,63 @@ struct CalendarReview: View {
         }
         .padding(24)
         .frame(width: 600, height: 480)
+    }
+}
+
+@MainActor
+struct ConnectCalendar: View {
+    @ObservedObject var calendar: CalendarStore
+    @State private var address = ""
+    @State private var user = ""
+    @State private var password = ""
+    @State private var found: [CalendarServer.Found] = []
+    @State private var chosen: CalendarServer.Found?
+    @State private var working = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Connect a calendar account").font(.title2.bold())
+            if !Google.client.isEmpty {
+                Button { run { try await calendar.connectGoogle() } } label: { Text("Sign in with Google").frame(maxWidth: .infinity) }.controlSize(.large)
+                Text("Or connect ownCloud, Nextcloud or another CalDAV server:").foregroundStyle(.secondary)
+            } else { Text("Works with ownCloud, Nextcloud and other CalDAV servers.").foregroundStyle(.secondary) }
+            Form {
+                TextField("Server address", text: $address, prompt: Text("cloud.example.com"))
+                TextField("User name", text: $user)
+                SecureField("Password", text: $password)
+                if !found.isEmpty {
+                    Picker("New events go on", selection: $chosen) { ForEach(found) { Text($0.name).tag(Optional($0)) } }
+                }
+            }
+            if let problem { Text(problem).foregroundStyle(Color.rose) }
+            HStack {
+                if working { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
+                Button(found.isEmpty ? "Find calendars" : "Connect", action: next).keyboardShortcut(.defaultAction)
+                    .disabled(address.isEmpty || user.isEmpty || password.isEmpty)
+            }
+        }
+        .disabled(working)
+        .padding(24).frame(width: 480)
+        .onChange(of: address + user + password) { found = [] }
+    }
+
+    private func next() {
+        run {
+            if let chosen, !found.isEmpty { try await calendar.connect(chosen, user: user, password: password); return }
+            found = try await CalendarServer(user: user, password: password).calendars(at: address)
+            chosen = found.first { $0.name.lowercased() == "personal" } ?? found.first
+            if found.isEmpty { problem = "No calendars you can add to were found." }
+        }
+    }
+
+    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+        (working, problem) = (true, nil)
+        Task {
+            do { try await work() } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {} catch { problem = error.localizedDescription }
+            working = false
+        }
     }
 }

@@ -7,7 +7,9 @@ public struct CalendarInfo: Codable, Equatable, Identifiable, Sendable {
     public let writable: Bool
     public let shared: Bool
     public var visible = true
+    var owner: String?
     var tag: String?
+    public internal(set) var account: String?
     public var id: URL { url }
 }
 
@@ -16,6 +18,7 @@ extension CalendarServer {
         let url: URL
         let tag: String
         let text: String
+        var saved: Date?
     }
 
     struct Overview: Sendable {
@@ -34,11 +37,18 @@ extension CalendarServer {
     static func copies(_ data: Data, relativeTo url: URL) throws -> [Copy] {
         try responses(data, relativeTo: url).compactMap { item in
             guard let text = try item.node.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue, !text.isEmpty else { return nil }
-            return Copy(url: item.href, tag: try self.text("getetag", in: item.node) ?? "*", text: text)
+            return Copy(url: item.href, tag: try self.text("getetag", in: item.node) ?? "*", text: text,
+                        saved: try self.text("getlastmodified", in: item.node).flatMap { MailText.formatter("EEE, dd MMM yyyy HH:mm:ss zzz").date(from: $0) })
         }
     }
 
+    func tag(of calendar: URL) async throws -> String? {
+        guard let item = try await find("<d:sync-token/><x:getctag xmlns:x=\"http://calendarserver.org/ns/\"/>", at: calendar).first else { return nil }
+        return try Self.text("sync-token", in: item.node) ?? Self.text("getctag", in: item.node)
+    }
+
     func overview(near calendar: URL) async throws -> Overview {
+        if let google { return try await overview(google) }
         let home = calendar.deletingLastPathComponent()
         let items = try await find("""
         <d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><d:current-user-privilege-set/><d:sync-token/>
@@ -60,6 +70,7 @@ extension CalendarServer {
                 url: item.href, name: name.isEmpty ? item.href.lastPathComponent : name, color: try Self.text("calendar-color", in: item.node),
                 writable: rights.isEmpty || !rights.isDisjoint(with: ["write", "all", "write-content"]),
                 shared: !lender.isEmpty || owner != nil && me != nil && owner?.path != me?.path,
+                owner: lender.isEmpty ? owner?.lastPathComponent : lender.split(separator: "/").last.map(String.init),
                 tag: try Self.text("sync-token", in: item.node) ?? Self.text("getctag", in: item.node)))
         }
         if let me, let person = try await find("<c:calendar-user-address-set/><c:schedule-outbox-URL/>", at: me).first {
@@ -96,15 +107,15 @@ extension CalendarServer {
         let list = urls.map { "<d:href>\(HTMLText.escape($0.path(percentEncoded: true)))</d:href>" }.joined()
         let (data, response) = try await request("REPORT", calendar, depth: "1", body: """
         <?xml version="1.0"?><c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-        <d:prop><d:getetag/><c:calendar-data/></d:prop>\(list)</c:calendar-multiget>
+        <d:prop><d:getetag/><d:getlastmodified/><c:calendar-data/></d:prop>\(list)</c:calendar-multiget>
         """)
         guard response.statusCode == 207 else { throw MailError.refused("The calendar couldn’t be read (\(response.statusCode)).") }
         return try Self.copies(data, relativeTo: calendar)
     }
 
-    public struct Busy: Sendable {
-        public let address: Address
-        public let times: [Range<Date>]?
+    struct Busy: Sendable {
+        let address: Address
+        let times: [Range<Date>]?
     }
 
     func busy(_ people: [Address], in range: Range<Date>, from own: String, outbox: URL) async throws -> [Busy] {
@@ -140,9 +151,10 @@ extension CalendarServer {
     }
 
     func put(_ text: String, at url: URL, tag: String?) async throws {
-        let (_, response) = try await request("PUT", url, body: text, headers: [
-            "Content-Type": "text/calendar; charset=utf-8", "Schedule-Reply": "F", tag == nil ? "If-None-Match" : "If-Match": tag ?? "*"
-        ])
+        var headers = ["Content-Type": "text/calendar; charset=utf-8", "Schedule-Reply": "F"]
+        // Google supports no If* header except If-Match: https://developers.google.com/workspace/calendar/caldav/v2/guide
+        if let tag { headers["If-Match"] = tag } else if google == nil { headers["If-None-Match"] = "*" }
+        let (_, response) = try await request("PUT", url, body: text, headers: headers)
         if response.statusCode == 412 { throw Outdated() }
         guard (200..<300).contains(response.statusCode) else {
             throw MailError.refused("The event couldn’t be saved to the calendar (\(response.statusCode)).")

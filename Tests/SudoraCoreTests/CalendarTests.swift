@@ -221,6 +221,37 @@ final class CalendarTests: XCTestCase {
         XCTAssertEqual(compared(moved, part).map(\.disagreement), [nil, nil, nil], "A copy holding one date says nothing about the others.")
     }
 
+    func testNextFreeTimeSkipsNightsWeekendsAndClashes() {
+        let days = EventTime.calendar(west), friday = days.date(from: DateComponents(year: 2027, month: 1, day: 8, hour: 15, minute: 10))!
+        func person(_ busy: [(Double, Double)]) -> Availability {
+            Availability(address: Self.elena, source: .server, times: busy.map { .init(start: friday.addingTimeInterval($0 * 60), end: friday.addingTimeInterval($1 * 60), title: "") }, days: [])
+        }
+        func next(_ people: [Availability]) -> DateComponents? {
+            Availability.nextTime(from: friday, length: 3600, for: people, calendar: days).map { days.dateComponents([.day, .hour, .minute], from: $0) }
+        }
+        XCTAssertEqual(next([]), DateComponents(day: 8, hour: 15, minute: 30))
+        XCTAssertEqual(next([person([(0, 50)])]), DateComponents(day: 8, hour: 16, minute: 0))
+        XCTAssertEqual(next([person([(0, 50)]), person([(60, 90)])]), DateComponents(day: 11, hour: 9, minute: 0))
+        XCTAssertNil(next([person([(0, 60 * 24 * 15)])]))
+    }
+
+    func testTheCopySavedLastDecidesEachDate() {
+        let weekly = Meeting(event(rule: "FREQ=WEEKLY;COUNT=4", guests: [Self.own, Self.bo]), own: Self.elena), dates = all(weekly)
+        func saved(_ day: Double) -> Date { Date(timeIntervalSince1970: 1.79e9 + day * 86400) }
+        func shown(_ newest: Meeting, _ day: Double, _ others: (Meeting, Double)...) -> [Removal?] {
+            newest.occurrences(in: year, calendar: place, comparedWith: others.map { OtherCopy(meeting: $0.0, settled: [], saved: saved($0.1)) },
+                               saved: saved(day), me: [Self.own.email]).sorted { $0.start < $1.start }.map(\.removal)
+        }
+        var skipped = weekly, declined = weekly, accepted = weekly
+        skipped.events = skipped.events.map { var one = $0; one.lines.append("EXDATE;TZID=America/Los_Angeles:" + dates[1].event.start.value()); return one }
+        declined.answer(.declined, own: Self.own, at: dates[1].key)
+        accepted.answer(.accepted, own: Self.own, at: dates[1].key)
+        XCTAssertEqual(shown(weekly, 9, (skipped, 1)), [nil, Removal(declined: false, saved: saved(1)), nil, nil], "A copy that doesn’t mention a date has no say.")
+        XCTAssertEqual(shown(weekly, 9, (skipped, 1), (declined, 2)), [nil, Removal(declined: true, saved: saved(2)), nil, nil])
+        XCTAssertEqual(shown(skipped, 1, (weekly, 9)), [nil, Removal(declined: false, saved: saved(1)), nil, nil])
+        XCTAssertEqual(shown(weekly, 9, (declined, 2), (accepted, 3)), [nil, nil, nil, nil])
+    }
+
     #if CHANGES
     private func account(_ server: PracticeServer) async throws -> (CalendarAccount, CalendarServer, CalendarAccount.MailSender, URL) {
         let connection = CalendarServer(user: "robin", password: server.password)
@@ -288,6 +319,128 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(changes.isEmpty)
     }
 
+    private func google(_ server: PracticeServer) async throws -> (CalendarServer, Google, URL) {
+        let base = server.web.absoluteString + "google/"
+        let google = Google(client: "1.apps.example", api: URL(string: base + "api/")!, dav: URL(string: base + "dav/")!, token: URL(string: base + "token")!)
+        let request = google.request(), state = URLComponents(url: request.page, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+        XCTAssertEqual(request.scheme, "example.apps.1")
+        do {
+            _ = try await google.finish(request, with: URL(string: "example.apps.1:/signin?code=code&state=other")!)
+            XCTFail("An answer to another sign-in was accepted.")
+        } catch {}
+        let session = try await google.finish(request, with: URL(string: "example.apps.1:/signin?code=code&state=\(state)")!)
+        return (CalendarServer(session), google, URL(string: base + "expire")!)
+    }
+
+    func testGoogleSitsBesideAnotherAccount() async throws {
+        let server = try PracticeServer("--work")
+        let (account, _, sender, home) = try await account(server)
+        let (connection, google, expire) = try await google(server)
+        let settings = try await connection.googleAccount()
+        XCTAssertEqual(settings.user, "robin@mail.example")
+        try await account.add(settings, server: connection)
+        _ = try await account.refresh()
+        var calendars = try await account.calendars()
+        XCTAssertEqual(calendars.map(\.name), ["Personal", "Work", "Robin", "Club"])
+        let mine = google.events("robin@mail.example"), club = google.events("club@group.calendar.google.com")
+
+        var end = URLRequest(url: expire)
+        end.httpMethod = "POST"
+        end.httpBody = Data()
+        _ = try await URLSession.shared.data(for: end)
+        try await account.create(soon([Self.elena]), in: mine)
+        var review = try await account.review()
+        XCTAssertTrue(review.flatMap(\.posts).isEmpty, "Google invites the guests itself.")
+        XCTAssertEqual(review.first?.googleTells, [Self.elena])
+        XCTAssertEqual(review.first?.after?.organizer?.email, "robin@mail.example")
+        var outcome = try await account.apply(review, sender: sender)
+        XCTAssertEqual(outcome.problems, [])
+        var state = try await server.state()
+        XCTAssertEqual(state.events.keys.filter { $0.hasPrefix("/google/dav/robin%40mail.example/events/") }.count, 1)
+        XCTAssertFalse(state.events.values.contains { $0.contains("SCHEDULE-AGENT") })
+        XCTAssertTrue(state.sent.isEmpty)
+        _ = try await account.refresh()
+        var shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.calendar), [mine])
+        do {
+            try await account.save(shown[0].event, from: shown[0], scope: .all, in: home)
+            XCTFail("Moving an event with guests between accounts would invite them twice.")
+        } catch {}
+        try await account.delete(shown[0], scope: .all)
+        _ = try await account.apply(account.review(), sender: sender)
+
+        try await account.create(soon(), in: home)
+        _ = try await account.apply(account.review(), sender: sender)
+        for target in [mine, club, home] {
+            _ = try await account.refresh()
+            shown = try await account.occurrences(in: ahead)
+            XCTAssertEqual(shown.count, 1)
+            try await account.save(shown[0].event, from: shown[0], scope: .all, in: target)
+            outcome = try await account.apply(account.review(), sender: sender)
+            XCTAssertEqual(outcome.problems, [])
+            state = try await server.state()
+            XCTAssertEqual(state.events.count, 1)
+            XCTAssertTrue(state.events.keys.first!.hasPrefix(target.path(percentEncoded: true)))
+        }
+
+        try await account.create(soon(), in: mine)
+        do {
+            try await account.remove(settings)
+            XCTFail("Unsaved changes were dropped.")
+        } catch {}
+        try await account.undo()
+        try await account.remove(settings)
+        calendars = try await account.calendars()
+        XCTAssertEqual(calendars.map(\.name), ["Personal", "Work"])
+        review = try await account.review()
+        XCTAssertTrue(review.isEmpty)
+    }
+
+    func testOneBrokenAccountDoesNotStopTheOther() async throws {
+        let server = try PracticeServer("--work")
+        let (account, _, _, _) = try await account(server)
+        let google = Google(client: "1.apps.example", api: server.web, dav: server.web, token: server.web.appendingPathComponent("google/token"))
+        let broken = CalendarSettings(user: "robin@mail.example", calendar: google.events("robin@mail.example"), name: "Robin", google: true)
+        try await account.add(broken, server: CalendarServer(GoogleSession(google, refresh: "revoked")))
+        _ = try await account.refresh()
+        let calendars = try await account.calendars()
+        XCTAssertEqual(calendars.map(\.name), ["Personal", "Work"])
+        do {
+            _ = try await account.refresh()
+            XCTFail("The sign-in problem was never mentioned.")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("robin@mail.example")) }
+    }
+
+    func testBusyTimesComeFromSharedCalendarsAndGoogle() async throws {
+        let server = try PracticeServer("--work", "--shared")
+        let (account, connection, _, home) = try await account(server)
+        let (other, _, _) = try await google(server)
+        try await account.add(other.googleAccount(), server: other)
+        let shared = home.deletingLastPathComponent().appendingPathComponent("meetings_shared_by_casey/")
+        var meeting = soon(), free = soon(), day = soon()
+        meeting.title = "Client call"
+        (free.busy, free.title) = (false, "Reminder")
+        let start = EventTime.calendar(west).startOfDay(for: meeting.start.date)
+        day.title = "Out of office"
+        day.start = EventTime(start, zone: west).keepingClock(in: nil, allDay: true)
+        day.end = day.start.adding(86400)
+        for (name, event) in [("a.ics", meeting), ("b.ics", free), ("c.ics", day)] {
+            try await connection.put(Meeting(event, own: Address(email: "casey@studio.example")).text, at: shared.appendingPathComponent(name), tag: nil)
+        }
+        _ = try await account.refresh()
+        let casey = Address(name: "Casey Moss", email: "Casey@studio.example"), stranger = Address(email: "casey@elsewhere.example"), drew = Address(email: "drew@mail.example")
+        let range = start..<start.addingTimeInterval(86400)
+        let people = try await account.availability(of: [casey, stranger, drew], in: range, except: "none")
+        XCTAssertEqual(people.map(\.source), [.own, .shared("Meetings_Shared_By_Casey"), .unknown, .server])
+        XCTAssertEqual(people[1].times.map(\.title), ["Client call"])
+        XCTAssertEqual(people[1].days.map(\.title), ["Out of office"])
+        XCTAssertEqual(people[3].times.count, 1)
+        XCTAssertEqual(people[1].clashes(meeting.start.date, meeting.end.date).count, 1)
+        XCTAssertTrue(people[1].clashes(meeting.end.date, meeting.end.date.addingTimeInterval(1800)).isEmpty)
+        let without = try await account.availability(of: [casey], in: range, except: meeting.uid)
+        XCTAssertTrue(without[1].times.isEmpty)
+    }
+
     func testCopiesShowOnceAndCanBeCleanedUp() async throws {
         let server = try PracticeServer("--work")
         let (account, connection, sender, home) = try await account(server)
@@ -309,6 +462,22 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(state.sent.isEmpty)
     }
 
+    func testCleaningUpNeverLosesAnAnswer() async throws {
+        let server = try PracticeServer("--work")
+        let (account, connection, _, home) = try await account(server)
+        let invited = Meeting(soon([Self.own], rule: "FREQ=WEEKLY;COUNT=3"), own: Self.elena)
+        var declined = invited
+        declined.answer(.declined, own: Self.own, at: invited.occurrences(in: ahead, calendar: home).sorted { $0.start < $1.start }[1].key)
+        for (name, meeting) in [("a.ics", declined), ("b.ics", invited)] { try await connection.put(meeting.text, at: home.appendingPathComponent(name), tag: nil) }
+        _ = try await account.refresh()
+        let shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map { $0.removal?.declined }, [nil, true, nil])
+        let found = try await account.cleanUp()
+        XCTAssertEqual([found.extra, found.unclear], [0, 1])
+        let changes = try await account.changes()
+        XCTAssertTrue(changes.isEmpty)
+    }
+
     func testCopiesThatDisagreeAreShownAndKept() async throws {
         let server = try PracticeServer("--work")
         let (account, connection, sender, home) = try await account(server)
@@ -322,7 +491,8 @@ final class CalendarTests: XCTestCase {
 
         var shown = try await account.occurrences(in: ahead)
         XCTAssertEqual(shown.map(\.start), dates.map(\.start), "A date is never hidden because one copy lacks it.")
-        XCTAssertEqual(shown.map(\.disagreement), [nil, nil, Disagreement(copies: 3, without: 1, inNewest: false), nil])
+        XCTAssertEqual(shown.map(\.disagreement), [nil, nil, nil, nil])
+        XCTAssertEqual(shown.map { $0.removal != nil }, [false, false, true, false])
         var found = try await account.cleanUp()
         XCTAssertEqual([found.extra, found.unclear], [0, 1])
         var changes = try await account.changes()

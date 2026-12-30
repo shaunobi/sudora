@@ -13,13 +13,14 @@ struct Choice: Identifiable {
 struct Chooser: View {
     let prompt: String
     let choices: [Choice]
+    var typed: ((String) -> Choice?)?
     let close: () -> Void
     @State private var query = ""
     @State private var index = 0
     @FocusState private var focused: Bool
 
     private var matches: [Choice] {
-        choices.filter { query.isEmpty || ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(query) }
+        (typed?(query)).map { [$0] } ?? choices.filter { query.isEmpty || ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
@@ -76,6 +77,31 @@ struct CommandChooser: View {
     var body: some View {
         Chooser(prompt: "Find a command", choices: MailAction.allCases.map { action in
             Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: mail.enabled(action)) { mail.choose(action) }
+        }) { mail.panel = nil }
+    }
+}
+
+@MainActor
+struct LaterChooser: View {
+    @ObservedObject var mail: MailStore
+
+    var body: some View {
+        Chooser(prompt: "When? Try “fri 2pm”, “3 days” or “jan 5”", choices: Later.suggestions().map { choice($0.name, $0.date) },
+                typed: { text in Later.date(from: text).map { choice(MailDate.later($0), $0) } }) { mail.panel = nil }
+    }
+
+    private func choice(_ name: String, _ date: Date) -> Choice {
+        Choice(id: name, title: name, detail: name == MailDate.later(date) ? "" : MailDate.later(date)) { mail.push(until: date) }
+    }
+}
+
+@MainActor
+struct PushedChooser: View {
+    @ObservedObject var mail: MailStore
+
+    var body: some View {
+        Chooser(prompt: mail.pushed.isEmpty ? "Nothing is pushed to later" : "Bring a pushed thread back now", choices: mail.pushed.map { thread in
+            Choice(id: thread.id, title: thread.subject, detail: thread.pushedUntil.map(MailDate.later) ?? "") { mail.bringBack(thread) }
         }) { mail.panel = nil }
     }
 }
