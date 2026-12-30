@@ -79,7 +79,11 @@ Designed email appears as it was designed, with scripts off and internet images 
 
 New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then save and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them.
 
-If the server holds several copies of an event, Sudora shows it once. The copy saved last decides whether a date of a repeating event was removed or declined, and a removed date stays on the calendar crossed out. When the copies still disagree, the date shows a warning. Choose “Ignore the other copies” to go by the newest one. “Clean up duplicate copies…” removes extra copies whose dates agree, after **$**.
+When you invite people, the editor shows when each of them is busy that day and offers the next weekday time between 9 and 5 when everyone is free (⇧⌘F). It uses calendars they share with you and servers that answer busy-time requests. It says so when it can’t see someone’s schedule.
+
+Use ⌘K, “Connect a calendar account…” to add more accounts.
+
+If the server holds several copies of an event, Sudora shows it once. The copy saved last decides whether a date of a repeating event was removed or declined, and a removed date stays on the calendar crossed out. When the copies still disagree, the date shows a warning. Choose “Ignore the other copies” to go by the newest one. “Clean up duplicate copies…” removes extra copies whose dates and answers agree, after **$**.
 
 | Keys | Action |
 | --- | --- |
@@ -110,6 +114,6 @@ None of this is built yet.
 - Filter one reader for recent deliveries, codes, links, spam, backlog and meeting documents. Suggest one or more labels per message, such as a client or project. The user applies them.
 - Track tasks, snoozes and expected replies by person and deadline independently of unread status.
 - Compose brief or illustrated long-form mail by keyboard. Preserve the author’s words, match figure labels to body text and include plain text.
-- Show when other people are free or busy.
-- Support Google and Microsoft accounts.
+- Turn on Google Calendar sign-in, which is written but needs Sudora’s client ID from Google.
+- Support Google and Microsoft mail accounts.
 - Predict decisions with a System 1 model, one that makes fast, intuitive judgments. Kev and Laya are two examples. Compare them and future models on the same real decisions, separate from sample data. Give each model only the context available before the action. Match predictions by decision ID and model version.

@@ -257,7 +257,7 @@ struct EventEditor: View {
     @State private var guest = ""
     @State private var suggestions: [Address] = []
     @State private var choice = 0
-    @State private var busy: [String: Bool] = [:]
+    @State private var people: [Availability] = []
     @State private var overlaps: [Occurrence] = []
     @State private var problem: String?
     @FocusState private var focus: Field?
@@ -285,6 +285,7 @@ struct EventEditor: View {
                     }
                     .disabled(!hosted)
                     if hosted { guests }
+                    if !event.guests.isEmpty, !event.start.allDay, !people.isEmpty { FreeTimes(event: $edit.event, people: people) }
                     reminders
                     Picker("Calendar", selection: $edit.calendar) {
                         ForEach(calendar.writable) { Text($0.name).tag($0.url) }
@@ -321,10 +322,18 @@ struct EventEditor: View {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             overlaps = await calendar.overlapping(event)
-            busy = event.guests.isEmpty ? [:] : await calendar.busy(calendar.others(event), from: event.start.date, to: event.end.date)
+        }
+        .task(id: Day(day: Calendar.current.startOfDay(for: event.start.date), guests: event.guests.map(\.id))) {
+            guard !event.guests.isEmpty else { people = []; return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let day = Calendar.current.startOfDay(for: event.start.date)
+            let found = await calendar.availability(of: calendar.others(event), in: day..<day.addingTimeInterval(15 * 86400), except: event.uid)
+            if !Task.isCancelled { people = found }
         }
     }
 
+    private struct Day: Equatable { let day: Date, guests: [String] }
     private struct Check: Equatable { let start: Date, end: Date, guests: [String] }
     private var check: Check { Check(start: event.start.date, end: event.end.date, guests: event.guests.map(\.id)) }
 
@@ -522,7 +531,6 @@ struct EventEditor: View {
                 HStack(spacing: 6) {
                     Image(systemName: guest.status.symbol).foregroundStyle(guest.status.color)
                     Text(guest.address.label).lineLimit(1).help(guest.address.full)
-                    if let taken = busy[guest.id] { Text(taken ? "Busy" : "Free").font(.caption).foregroundStyle(taken ? Color.rose : .deepTurquoise) }
                     Spacer(minLength: 4)
                     Button { edit.event.guests.removeAll { $0.id == guest.id } } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Remove \(guest.address.label)")

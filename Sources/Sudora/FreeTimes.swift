@@ -1,0 +1,94 @@
+import SudoraCore
+import SwiftUI
+
+@MainActor
+struct FreeTimes: View {
+    @Binding var event: CalendarEvent
+    let people: [Availability]
+
+    private var start: Date { event.start.date }
+    private var end: Date { max(event.end.date, start.addingTimeInterval(900)) }
+    private var known: [Availability] { people.filter { $0.source != .unknown } }
+    private var next: Date? { Availability.nextTime(from: max(start, .now), length: end.timeIntervalSince(start), for: known) }
+
+    private var span: Range<Date> {
+        let dates = Calendar.current, day = dates.startOfDay(for: start)
+        let opens = dates.date(bySettingHour: min(8, dates.component(.hour, from: start)), minute: 0, second: 0, of: day)!
+        let closes = max(dates.date(bySettingHour: 18, minute: 0, second: 0, of: day)!, end)
+        return opens..<max(closes, opens.addingTimeInterval(3600))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Who’s free " + start.formatted(.dateTime.weekday(.wide).month().day())).font(.headline)
+            hours
+            ForEach(people) { person in lane(person) }
+            if people.contains(where: { !$0.clashes(start, end).isEmpty }) {
+                if let next {
+                    Button("Use \(next.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute()))") {
+                        let length = event.end.date.timeIntervalSince(start)
+                        event.start.date = next
+                        event.end.date = next.addingTimeInterval(length)
+                    }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .help(known.count == people.count ? "The next weekday time between 9 and 5 when everyone is free (⇧⌘F)"
+                          : "The next weekday time between 9 and 5 when everyone whose schedule you can see is free (⇧⌘F)")
+                } else { Text("No shared free time between 9 and 5 in the next two weeks.").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func place(_ date: Date, _ width: CGFloat) -> CGFloat {
+        let all = span.upperBound.timeIntervalSince(span.lowerBound)
+        return width * min(1, max(0, date.timeIntervalSince(span.lowerBound) / all))
+    }
+
+    private var hours: some View {
+        GeometryReader { area in
+            ForEach(Array(stride(from: span.lowerBound, to: span.upperBound, by: 7200)), id: \.self) { hour in
+                Text(hour.formatted(.dateTime.hour())).font(.caption2).foregroundStyle(.secondary).fixedSize().offset(x: place(hour, area.size.width))
+            }
+        }
+        .frame(height: 13).accessibilityHidden(true)
+    }
+
+    private func lane(_ person: Availability) -> some View {
+        let clashes = person.clashes(start, end), name = person.source == .own ? "You" : person.address.label
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(name).font(.callout).lineLimit(1)
+                Spacer(minLength: 4)
+                Label(state(person, clashes), systemImage: clashes.isEmpty ? person.source == .unknown ? "questionmark.circle" : "checkmark.circle" : "exclamationmark.circle.fill")
+                    .font(.caption).lineLimit(1).foregroundStyle(clashes.isEmpty ? person.source == .unknown ? Color.secondary : .deepTurquoise : .rose)
+            }
+            GeometryReader { area in
+                RoundedRectangle(cornerRadius: 3).fill(Color.gray.opacity(0.1))
+                ForEach(person.times.filter { $0.overlaps(span.lowerBound, span.upperBound) }, id: \.self) { time in
+                    let x = place(time.start, area.size.width)
+                    RoundedRectangle(cornerRadius: 2).fill(time.overlaps(start, end) ? Color.rose : Color.gray.opacity(0.55))
+                        .frame(width: max(2, place(time.end, area.size.width) - x - 1)).offset(x: x)
+                        .help([time.title, time.start.formatted(date: .omitted, time: .shortened) + " – " + time.end.formatted(date: .omitted, time: .shortened)]
+                            .filter { !$0.isEmpty }.joined(separator: ", "))
+                }
+                let x = place(start, area.size.width)
+                RoundedRectangle(cornerRadius: 3).strokeBorder(Color.deepTurquoise, lineWidth: 2).frame(width: max(4, place(end, area.size.width) - x)).offset(x: x)
+            }
+            .frame(height: 16)
+            let days = person.days.filter { $0.overlaps(start, end) }
+            if !days.isEmpty { Text("All day: " + days.map(\.title).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name): \(state(person, clashes))")
+    }
+
+    private func state(_ person: Availability, _ clashes: [Availability.Time]) -> String {
+        if let first = clashes.first {
+            return "Busy " + first.start.formatted(date: .omitted, time: .shortened) + " – " + first.end.formatted(date: .omitted, time: .shortened)
+        }
+        return switch person.source {
+        case .own, .server: "Free"
+        case .shared: "Nothing on their shared calendar"
+        case .unknown: "Schedule not shared"
+        }
+    }
+}

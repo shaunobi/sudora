@@ -1,4 +1,5 @@
 import AppKit
+import AuthenticationServices
 import Combine
 import SudoraCore
 import SwiftUI
@@ -25,11 +26,12 @@ import UserNotifications
     }
 
     enum Panel: Identifiable {
-        case commands, calendars, goTo, cleanUp(Int, unclear: Int), scope(Question), review([CalendarChange])
+        case commands, calendars, connect, goTo, cleanUp(Int, unclear: Int), scope(Question), review([CalendarChange])
         var id: String {
             switch self {
             case .commands: "commands"
             case .calendars: "calendars"
+            case .connect: "connect"
             case .goTo: "goTo"
             case .cleanUp: "cleanUp"
             case .scope: "scope"
@@ -45,6 +47,8 @@ import UserNotifications
     @Published private(set) var loaded: [Occurrence] = []
     @Published private(set) var updates: [CalendarUpdate] = []
     @Published private(set) var results: [Occurrence]?
+    @Published private(set) var others: [CalendarSettings] = []
+    @Published private(set) var me: Set<String> = []
     @Published private(set) var queued = 0
     @Published private(set) var canUndo = false
     @Published private(set) var status = ""
@@ -68,6 +72,7 @@ import UserNotifications
     private var finding: Task<Void, Never>?
     private var afterPanel: (@MainActor () -> Void)?
     private var place: (id: String, offset: CGFloat)?
+    private var signIn: ASWebAuthenticationSession?
 
     init(mail: MailStore) {
         self.mail = mail
@@ -83,7 +88,6 @@ import UserNotifications
     }
 
     var isModal: Bool { panel != nil || mail.panel != nil }
-    var me: Set<String> { [own.email.lowercased()] }
     var writable: [CalendarInfo] { calendars.filter(\.writable) }
     var home: URL? { writable.first { $0.url == settings?.calendar }?.url ?? writable.first?.url }
 
@@ -95,25 +99,75 @@ import UserNotifications
                 account = try await Task.detached { try CalendarAccount(directory: directory) }.value
             }
             guard let account else { return }
-            guard let calendar = mail.calendar else {
-                if mail.phase == .setup, mail.settings == nil, mail.problem == nil {
-                    polling?.cancel()
-                    try await account.erase()
-                    (settings, connected, selection, editing, update) = (nil, false, nil, nil, nil)
-                    reload()
-                }
+            let calendar = mail.calendar
+            if calendar == nil, mail.phase == .setup, mail.settings == nil, mail.problem == nil, try await account.hasMain || !own.email.isEmpty {
+                polling?.cancel()
+                for other in try await account.accounts() { Keychain.delete(service: "calendar", account: other.id) }
+                try await account.erase()
+                (settings, connected, selection, editing, update, others, own) = (nil, false, nil, nil, nil, [], Address(email: ""))
+                reload()
                 return
             }
+            others = try await account.accounts()
+            guard calendar != nil || !others.isEmpty else { return }
             let address = Address(name: mail.settings?.name ?? "", email: mail.settings?.email ?? "")
             guard calendar != settings || address != own && !address.email.isEmpty || !connected else { return }
             settings = calendar
-            let password = try? Keychain.password(service: "calendar", account: calendar.user)
-            try await account.connect(calendar, password: password, own: address)
-            own = address
+            if let calendar {
+                let password = try? Keychain.password(service: "calendar", account: calendar.user)
+                try await account.connect(calendar, password: password, own: address)
+            } else { try await account.use(address) }
+            if !connected {
+                for other in others {
+                    let secret = try? Keychain.password(service: "calendar", account: other.id)
+                    try await account.add(other, server: secret.map { other.google == true ? CalendarServer(GoogleSession(refresh: $0)) : CalendarServer(user: other.user, password: $0) })
+                }
+            }
+            (own, me) = (address, await account.me)
             connected = true
             reload()
             poll()
         } catch { problem = error.localizedDescription }
+    }
+
+    func connect(_ found: CalendarServer.Found, user: String, password: String) async throws {
+        let new = CalendarSettings(user: user, calendar: found.url, name: found.name)
+        if mail.calendar == nil || mail.calendar?.id == new.id { try await mail.connect(found, user: user, password: password); panel = nil }
+        else { try await add(new, secret: password, CalendarServer(user: user, password: password)) }
+    }
+
+    func connectGoogle() async throws {
+        let google = Google(), request = google.request()
+        let answer: URL = try await withCheckedThrowingContinuation { next in
+            let session = ASWebAuthenticationSession(url: request.page, callback: .customScheme(request.scheme)) { @Sendable url, error in
+                if let url { next.resume(returning: url) } else { next.resume(throwing: error ?? MailError.closed) }
+            }
+            session.presentationContextProvider = self
+            signIn = session
+            session.start()
+        }
+        signIn = nil
+        let session = try await google.finish(request, with: answer), server = CalendarServer(session)
+        try await add(server.googleAccount(), secret: session.refresh, server)
+    }
+
+    private func add(_ new: CalendarSettings, secret: String, _ server: CalendarServer) async throws {
+        guard let account else { return }
+        try Keychain.save(secret, service: "calendar", account: new.id)
+        try await account.add(new, server: server)
+        (others, me) = (try await account.accounts(), await account.me)
+        connected = true
+        panel = nil
+        poll()
+    }
+
+    func disconnect(_ other: CalendarSettings) {
+        act { [weak self] account in
+            try await account.remove(other)
+            Keychain.delete(service: "calendar", account: other.id)
+            let (left, me) = (try await account.accounts(), await account.me)
+            await MainActor.run { if let self { (self.others, self.me) = (left, me) } }
+        }
     }
 
     private func poll() {
@@ -132,7 +186,7 @@ import UserNotifications
         if loaded.isEmpty { status = "Checking the calendar…" }
         do {
             let changed = try await account.refresh { text in Task { @MainActor [weak self] in self?.status = text } }
-            own = await account.address()
+            (own, me) = (await account.address(), await account.me)
             status = ""
             if changed || calendars.isEmpty { reload() }
         } catch is CancellationError {} catch { status = error.localizedDescription }
@@ -403,12 +457,9 @@ import UserNotifications
         act { [calendar] in try await $0.show(calendar) }
     }
 
-    func busy(_ people: [Address], from start: Date, to end: Date) async -> [String: Bool] {
-        guard let account, start < end else { return [:] }
-        let found = await account.busy(people, in: start..<end)
-        return Dictionary(found.compactMap { item in
-            item.times.map { (item.address.email.lowercased(), $0.contains { $0.lowerBound < end && $0.upperBound > start }) }
-        }) { $1 }
+
+    func availability(of people: [Address], in range: Range<Date>, except uid: String) async -> [Availability] {
+        (try? await account?.availability(of: people, in: range, except: uid)) ?? []
     }
 
     func overlapping(_ event: CalendarEvent) async -> [Occurrence] {
@@ -499,6 +550,10 @@ import UserNotifications
             for request in wanted { try? await center.add(request) }
         }
     }
+}
+
+extension CalendarStore: ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { NSApp.mainWindow ?? ASPresentationAnchor() }
 }
 
 extension CalendarStore: UNUserNotificationCenterDelegate {

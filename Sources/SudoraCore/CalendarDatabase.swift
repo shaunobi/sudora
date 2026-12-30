@@ -24,6 +24,7 @@ public struct CalendarChange: Codable, Equatable, Identifiable, Sendable {
     public var tellsGuests = true
     public internal(set) var saved = false
     public internal(set) var posts: [Post] = []
+    public internal(set) var googleTells: [Address]?
     public internal(set) var warning: String?
     public var id: String { uid }
 
@@ -101,18 +102,18 @@ actor CalendarDatabase {
         try db.rows("SELECT value FROM calendars ORDER BY position") { try JSONDecoder().decode(CalendarInfo.self, from: $0.data(0)) }
     }
 
-    func setCalendars(_ found: [CalendarInfo]) throws {
+    func setCalendars(_ found: [CalendarInfo], account: String, at place: Int) throws {
         try db.transaction {
-            let old = Dictionary(uniqueKeysWithValues: try calendars().map { ($0.url, $0) })
+            let old = Dictionary(uniqueKeysWithValues: try calendars().filter { $0.account == account || $0.account == nil && place == 0 }.map { ($0.url, $0) })
             for (url, _) in old where !found.contains(where: { $0.url == url }) {
                 try db.run("DELETE FROM files WHERE calendar=?", url.absoluteString)
                 try db.run("DELETE FROM calendars WHERE url=?", url.absoluteString)
             }
             for (i, item) in found.enumerated() {
                 var item = item
-                item.visible = old[item.url]?.visible ?? true
+                (item.visible, item.account) = (old[item.url]?.visible ?? true, account)
                 try db.run("INSERT INTO calendars VALUES(?,?,?,NULL) ON CONFLICT(url) DO UPDATE SET position=excluded.position, value=excluded.value",
-                           item.url.absoluteString, i, JSONEncoder().encode(item))
+                           item.url.absoluteString, place * 1000 + i, JSONEncoder().encode(item))
             }
         }
     }

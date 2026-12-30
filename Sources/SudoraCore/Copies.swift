@@ -40,6 +40,13 @@ extension Meeting {
         return result
     }
 
+    func answers(_ me: Set<String>) -> Set<String> {
+        let zones = zones
+        return Set(events.compactMap { part in
+            CalendarEvent(part, zones)?.guest(me).map { "\(key(part).map { String($0.date.timeIntervalSince1970) } ?? "") \($0.status.rawValue)" }
+        })
+    }
+
     private func mentions(_ me: Set<String>) -> [(key: Date, removed: Bool, declined: Bool)] {
         let zones = zones
         return (master?.all("EXDATE").flatMap(zones.times).map { ($0.date, true, false) } ?? []) + events.compactMap { part in

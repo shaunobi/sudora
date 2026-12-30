@@ -482,13 +482,13 @@ public struct Meeting: Equatable, Sendable {
         root.children = invitation.root.children.filter { $0.name == "VTIMEZONE" && !known.contains($0.value("TZID") ?? "") } + root.children
     }
 
-    mutating func prepareToStore(keepingAgents: Bool) {
+    mutating func prepareToStore(keepingAgents: Bool, google: Bool = false) {
         root.remove("METHOD")
-        if keepingAgents { return }
+        if keepingAgents && !google { return }
         events = events.map { event in
             var event = event
             event.lines = event.lines.map { line in
-                ["ATTENDEE", "ORGANIZER"].contains(Invitation.name(line)) ? Component.setting("SCHEDULE-AGENT", "CLIENT", on: line) : line
+                ["ATTENDEE", "ORGANIZER"].contains(Invitation.name(line)) ? Component.setting("SCHEDULE-AGENT", google ? nil : "CLIENT", on: line) : line
             }
             return event
         }

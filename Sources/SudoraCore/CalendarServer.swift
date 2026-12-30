@@ -4,16 +4,20 @@ public struct CalendarSettings: Codable, Equatable, Sendable {
     public var user: String
     public var calendar: URL
     public var name: String
+    public var google: Bool?
+    public var id: String { user + " " + calendar.deletingLastPathComponent().absoluteString }
 
-    public init(user: String, calendar: URL, name: String) {
+    public init(user: String, calendar: URL, name: String, google: Bool? = nil) {
         self.user = user
         self.calendar = CalendarServer.current(calendar)
         self.name = name
+        self.google = google
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(user: try values.decode(String.self, forKey: .user), calendar: try values.decode(URL.self, forKey: .calendar), name: try values.decode(String.self, forKey: .name))
+        self.init(user: try values.decode(String.self, forKey: .user), calendar: try values.decode(URL.self, forKey: .calendar), name: try values.decode(String.self, forKey: .name),
+                  google: try values.decodeIfPresent(Bool.self, forKey: .google))
     }
 }
 
@@ -24,13 +28,14 @@ public struct CalendarServer: Sendable {
         public var id: URL { url }
     }
 
-    let user: String
-    let password: String
+    private let password: String
+    let google: GoogleSession?
 
     public init(user: String, password: String) {
-        self.user = user
-        self.password = password
+        (self.password, google) = ("Basic " + Data("\(user):\(password)".utf8).base64EncodedString(), nil)
     }
+
+    public init(_ google: GoogleSession) { (password, self.google) = ("", google) }
 
     private final class SameHost: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -51,14 +56,21 @@ public struct CalendarServer: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = method
         request.httpBody = body.map { Data($0.utf8) }
-        request.setValue("Basic " + Data("\(user):\(password)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        var pass = try await google?.header() ?? password
+        request.setValue(pass, forHTTPHeaderField: "Authorization")
         if body != nil { request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type") }
         if let depth { request.setValue(depth, forHTTPHeaderField: "Depth") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let session = URLSession(configuration: .ephemeral, delegate: SameHost(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
+        var (data, response) = try await session.data(for: request)
+        if let google, (response as? HTTPURLResponse)?.statusCode == 401 {
+            pass = try await google.header(replacing: pass)
+            request.setValue(pass, forHTTPHeaderField: "Authorization")
+            (data, response) = try await session.data(for: request)
+        }
         guard let http = response as? HTTPURLResponse else { throw MailError.closed }
+        if http.statusCode == 401, google != nil { throw MailError.signIn("Sign in to Google again.") }
         if http.statusCode == 401 { throw MailError.signIn("Check the calendar user name and password.") }
         return (data, http)
     }

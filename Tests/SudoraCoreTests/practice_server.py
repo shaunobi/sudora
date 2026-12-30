@@ -22,6 +22,7 @@ log = []
 events = {}
 history = []
 sent = []
+passes = [0]
 
 
 def quote(value):
@@ -270,6 +271,11 @@ class Calendar(http.server.BaseHTTPRequestHandler):
     def allowed(self):
         self.text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         good = "Basic " + base64.b64encode(("robin:" + PASSWORD).encode()).decode()
+        if self.path.startswith("/google/"):
+            good = "Bearer pass%d" % passes[0]
+            if self.headers.get("If-None-Match"):
+                self.answer(400)
+                return False
         if self.headers.get("Authorization") == good:
             return True
         self.answer(401)
@@ -288,13 +294,20 @@ class Calendar(http.server.BaseHTTPRequestHandler):
                                        "</cal:supported-calendar-component-set><d:sync-token>http://sabre.io/ns/sync/%d</d:sync-token>"
                                        "<d:current-user-principal><d:href>/remote.php/dav/principals/users/robin/</d:href></d:current-user-principal>"
                                        % (name.title(), kind, len(history)))
+        if self.path.startswith("/google/dav/"):
+            files = [(path, "<d:getetag>&quot;%d&quot;</d:getetag>" % tag) for path, (tag, _) in events.items() if path.startswith(self.path)]
+            whole = (self.path, "<d:sync-token>http://127.0.0.1/sync/%d</d:sync-token>" % len(history))
+            return self.multi([whole] + (files if self.headers["Depth"] == "1" else []))
         if self.path == "/remote.php/dav/":
             self.multi([(self.path, "<d:current-user-principal><d:href>/remote.php/dav/principals/users/robin/</d:href></d:current-user-principal>")])
         elif self.path.endswith("/users/robin/"):
             self.multi([(self.path, "<cal:calendar-home-set><d:href>%s</d:href></cal:calendar-home-set>" % home)])
         elif self.path == home:
             self.multi([(home, "<d:resourcetype><d:collection/></d:resourcetype>"), calendar("personal", "VEVENT"), calendar("tasks", "VTODO")]
-                       + ([calendar("work", "VEVENT")] if "--work" in sys.argv else []))
+                       + ([calendar("work", "VEVENT")] if "--work" in sys.argv else [])
+                       + ([(path, props + "<o:owner-principal xmlns:o='http://owncloud.org/ns'>principals/users/casey</o:owner-principal>"
+                            "<d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set>")
+                           for path, props in [calendar("meetings_shared_by_casey", "VEVENT")]] if "--shared" in sys.argv else []))
         elif self.path.startswith(home):
             self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag>" % tag) for path, (tag, _) in events.items() if path.startswith(self.path)])
         else:
@@ -319,7 +332,7 @@ class Calendar(http.server.BaseHTTPRequestHandler):
     def do_PUT(self):
         if self.allowed():
             old = events.get(self.path)
-            if old and self.headers.get("If-Match") != '"%d"' % old[0] or not old and self.headers.get("If-None-Match") != "*":
+            if old and self.headers.get("If-Match") != '"%d"' % old[0] or not old and self.headers.get("If-None-Match") != "*" and not self.path.startswith("/google/"):
                 return self.answer(412)
             events[self.path] = (len(history) + 1, self.text)
             history.append(self.path)
@@ -339,6 +352,8 @@ class Calendar(http.server.BaseHTTPRequestHandler):
 
     def do_MOVE(self):
         if self.allowed():
+            if self.path.startswith("/google/"):
+                return self.answer(405)
             target = urllib.parse.urlparse(self.headers["Destination"]).path
             if target in events:
                 return self.answer(412)
@@ -347,6 +362,14 @@ class Calendar(http.server.BaseHTTPRequestHandler):
             self.answer(201)
 
     def do_GET(self):
+        if self.path.startswith("/google/api/users/me/calendarList"):
+            if self.allowed():
+                more = "pageToken" in self.path
+                item = lambda id, name, role, **more: dict(more, id=id, summary=name, accessRole=role, backgroundColor="#45b5aa")
+                self.answer(200, json.dumps({"items": [item("robin@mail.example", "Robin", "owner", primary=True)]
+                                             if not more else [item("club@group.calendar.google.com", "Club", "writer"), item("drew@mail.example", "Drew", "freeBusyReader")],
+                                             **({} if more else {"nextPageToken": "2"})}), "application/json")
+            return
         with lock:
             if self.path != "/":
                 log.append("GET " + self.path)
@@ -356,7 +379,24 @@ class Calendar(http.server.BaseHTTPRequestHandler):
             self.answer(200, json.dumps(state), "application/json")
 
     def do_POST(self):
+        if self.path == "/google/api/freeBusy":
+            if self.allowed():
+                asked = json.loads(self.text)
+                self.answer(200, json.dumps({"calendars": {item["id"]: {"busy": [{"start": asked["timeMin"], "end": asked["timeMin"][:11] + "23:59:59Z"}]}
+                                                           if item["id"].startswith("drew") else {"errors": [{"reason": "notFound"}], "busy": []}
+                                                           for item in asked["items"]}}), "application/json")
+            return
         text = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/google/token":
+            fields = dict(urllib.parse.parse_qsl(text.decode()))
+            good = fields.get("refresh_token") == "keep" or fields.get("code") == "code" and fields.get("code_verifier")
+            if not good or fields.get("client_id") != "1.apps.example":
+                return self.answer(400, '{"error": "invalid_grant"}', "application/json")
+            passes[0] += 1
+            return self.answer(200, json.dumps({"access_token": "pass%d" % passes[0], "expires_in": 3600, "refresh_token": "keep"}), "application/json")
+        if self.path == "/google/expire":
+            passes[0] += 1
+            return self.answer(200)
         with lock:
             name, flags = self.headers["X-Folder"], self.headers.get("X-Flags", "").split()
             if self.path == "/flags":
