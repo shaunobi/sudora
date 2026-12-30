@@ -85,12 +85,75 @@ final class FormatTests: XCTestCase {
         let draft = Outgoing.draft(.replyAll, to: message, content: content, own: "robin@studio.example")
         XCTAssertEqual([draft.to, draft.cc, draft.subject], ["list@b.example", "c@b.example", "Re: Plan"])
         XCTAssertEqual(draft.references, ["m1@x", "m2@x"])
-        XCTAssertTrue(draft.body.hasSuffix("> Line"))
+        XCTAssertEqual(draft.body, "")
+        XCTAssertTrue(draft.text.hasSuffix("wrote:\n> Line"))
         XCTAssertTrue(draft.isBlank, "A reply with nothing written isn’t worth keeping.")
-        XCTAssertEqual(Outgoing.endOfWriting(in: draft.body), draft.body.startIndex, "Writing starts above the quoted message.")
-        let edited = "Yes.\n" + draft.body
+        XCTAssertEqual(Outgoing.endOfWriting(in: draft.text), draft.text.startIndex, "Writing starts above the quoted message.")
+        let edited = "Yes.\n" + draft.text
         XCTAssertEqual(String(edited[..<Outgoing.endOfWriting(in: edited)]), "Yes.")
         XCTAssertEqual(Outgoing.endOfWriting(in: "Hi "), "Hi ".index("Hi ".startIndex, offsetBy: 2))
+    }
+
+    func testFormattedWritingBecomesHTMLAndPlainText() {
+        var bold = Writing.Run("bold & <b>")
+        bold.bold = true
+        var site = Writing.Run("our site")
+        site.link = "https://a.example/?q=\"x\""
+        let writing = Writing([
+            .init([.init("Hi "), bold]), .init([.init("one")], lists: [.bullet]), .init([.init("deep")], lists: [.bullet, .number]),
+            .init([.init("deeper")], lists: [.bullet, .number]), .init([.init("two")], lists: [.bullet]),
+            .init([.init("first")], lists: [.number]), .init([]), .init([site]), .init([])
+        ])
+        XCTAssertEqual(writing.text, "Hi bold & <b>\n• one\n   1. deep\n   2. deeper\n• two\n1. first\n\nour site <https://a.example/?q=\"x\">\n")
+        XCTAssertEqual(writing.html.replacingOccurrences(of: "\n", with: ""), "<div>Hi <b>bold &amp; &lt;b&gt;</b></div>"
+            + "<ul><li>one<ol><li>deep</li><li>deeper</li></ol></li><li>two</li></ul><ol><li>first</li></ol><div><br></div>"
+            + "<div><a href=\"https://a.example/?q=&quot;x&quot;\">our site</a></div>")
+        XCTAssertFalse(writing.isPlain)
+        XCTAssertTrue(Writing(plain: "a\n\nb").isPlain)
+        XCTAssertEqual(Writing(plain: "a\n\nb").text, "a\n\nb")
+        XCTAssertEqual(["a.example/x", "me@a.example", "http://b.example", "javascript:alert(1)", "two words", ""].map(Writing.link),
+                       ["https://a.example/x", "mailto:me@a.example", "http://b.example", nil, nil, nil])
+    }
+
+    func testQuotedOriginalKeepsItsLookAndPictures() throws {
+        let message = try XCTUnwrap(SampleMail().threads.first?.messages.first)
+        var content = MessageContent()
+        content.text = "Line"
+        content.html = "<html><head><title>T</title><style>p{color:red}</style></head><body bgcolor=\"#eee\"><p>Line</p><img src=\"cid:pic@x\"><script>bad()</script></body></html>"
+        var draft = Outgoing.draft(.reply, to: message, content: content, own: "robin@studio.example")
+        XCTAssertTrue(draft.isBlank)
+        let picture = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try Data("pixels".utf8).write(to: picture)
+        defer { try? FileManager.default.removeItem(at: picture) }
+        draft.quote?.pictures = [.init(id: "pic@x", file: .init(url: picture, type: "image/png"))]
+        draft.body = "Yes."
+        let page = draft.html
+        for kept in ["<style>p{color:red}</style>", "<div bgcolor=\"#eee\"><p>Line</p>", "cid:pic@x", "blockquote", "wrote:"] { XCTAssertTrue(page.contains(kept), kept) }
+        for gone in ["<html", "<body", "<title", "bad()"] { XCTAssertFalse(page.contains(gone), gone) }
+        let sent = String(decoding: try Outgoing.message(draft, from: Address(email: "robin@studio.example")).data, as: UTF8.self)
+        XCTAssertTrue(sent.contains("multipart/related") && sent.contains("Content-ID: <pic@x>") && sent.contains("> Line"))
+        draft.quote = nil
+        XCTAssertFalse(draft.html.contains("Line"))
+    }
+
+    func testPlainDraftsFromEarlierVersionsStillOpen() throws {
+        let message = try XCTUnwrap(SampleMail().threads.first?.messages.first)
+        var content = MessageContent()
+        (content.text, content.html) = ("Line\n> older", "<p>Line</p>")
+        let quote = try XCTUnwrap(Outgoing.draft(.reply, to: message, content: content, own: "").quote)
+        let old = Data(#"{"id":"\#(UUID().uuidString)","to":"a@b.example","cc":"","bcc":"","subject":"Re: Plan","body":"","files":[],"references":[],"started":0}"#.utf8)
+        var draft = try JSONDecoder().decode(Draft.self, from: old)
+        draft.body = "Yes.\n\n" + quote.intro + "\n> Line\n>> older"
+        let sent = draft.text
+        var edited = draft
+        edited.body += "\nadded below"
+        draft.restoreQuote(of: message, content: content)
+        XCTAssertEqual(draft.body, "Yes.")
+        XCTAssertEqual(draft.quote, quote)
+        XCTAssertEqual(draft.text, sent)
+        let kept = edited
+        edited.restoreQuote(of: message, content: content)
+        XCTAssertEqual(edited, kept, "Writing inside the quote is never moved or lost.")
     }
 
     static let invitation = """

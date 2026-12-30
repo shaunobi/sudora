@@ -180,6 +180,8 @@ struct InboxScreen: View {
         HStack(spacing: 16) {
             if mail.editor != nil {
                 hint("⌘↩", "Queue to send")
+                hint("⌘B", "Bold")
+                hint("⌘K", "Link")
                 hint("Esc", "Close and keep the draft")
                 hint("⇧⌘A", "Attach")
             } else {
@@ -202,8 +204,10 @@ struct InboxScreen: View {
             }
             }
             Spacer()
-            Button { mail.perform(.commands) } label: { hint("⌘K", "Commands") }
-                .buttonStyle(.plain)
+            if mail.editor == nil {
+                Button { mail.perform(.commands) } label: { hint("⌘K", "Commands") }
+                    .buttonStyle(.plain)
+            }
         }
         .font(.callout)
         .lineLimit(1)

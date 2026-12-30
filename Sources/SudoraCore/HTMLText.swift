@@ -37,9 +37,23 @@ public enum HTMLText {
             || html.contains(/(?i)url\(\s*["']?\s*(https?:)?\/\//)
     }
 
+    private static func safe(_ html: String) -> String {
+        html.replacing(/(?is)<script\b.*?<\/script\s*>/, with: "")
+            .replacing(/(?i)<\/?(link|base|meta|iframe|object|embed|form|script)\b[^>]*>/, with: "")
+    }
+
+    static func fragment(_ html: String) -> String {
+        safe(html).replacing(/(?is)<title\b.*?<\/title\s*>/, with: "")
+            .replacing(/(?i)<!doctype[^>]*>|<\/?(html|head)\b[^>]*>/, with: "")
+            .replacing(/(?i)<(\/?)body\b([^>]*)>/) { "<\($0.1)div\($0.2)>" }
+    }
+
+    static func linked(_ escaped: String) -> String {
+        escaped.replacing(/https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/) { "<a href=\"\($0.0)\">\($0.0)</a>" }
+    }
+
     public static func page(_ html: String, images: Bool, inline: [String: String] = [:]) -> String {
-        var body = html.replacing(/(?is)<script\b.*?<\/script\s*>/, with: "")
-        body = body.replacing(/(?i)<\/?(link|base|meta|iframe|object|embed|form|script)\b[^>]*>/, with: "")
+        var body = safe(html)
         for (id, data) in inline {
             body = body.replacingOccurrences(of: "cid:" + id, with: data)
         }

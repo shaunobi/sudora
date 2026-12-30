@@ -18,6 +18,8 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     public var bcc = ""
     public var subject = ""
     public var body = ""
+    public var rich: Writing?
+    public var quote: Quote?
     public var files: [File] = []
     public var inReplyTo: String?
     public var references: [String] = []
@@ -56,8 +58,8 @@ public enum Outgoing {
         let sender = Address(name: message.name, email: message.address)
         if kind == .forward {
             draft.subject = "Fwd: " + subject
-            draft.body = "\n\n---------- Forwarded message ----------\nFrom: \(sender.full)\nDate: \(stamp)\nSubject: \(content.subject)\nTo: "
-                + content.to.map(\.full).joined(separator: ", ") + "\n\n" + content.text
+            draft.quote = Quote(intro: "---------- Forwarded message ----------\nFrom: \(sender.full)\nDate: \(stamp)\nSubject: \(content.subject)\nTo: "
+                + content.to.map(\.full).joined(separator: ", "), text: content.text, html: content.html, forwarded: true)
             return draft
         }
         draft.subject = "Re: " + subject
@@ -72,9 +74,7 @@ public enum Outgoing {
             var seen = Set(main.map { $0.email.lowercased() } + [own.lowercased()])
             draft.cc = join(((message.sent ? [] : content.to) + content.cc).filter { seen.insert($0.email.lowercased()).inserted })
         }
-        let quoted = content.text.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.hasPrefix(">") ? ">" + $0 : "> " + $0 }.joined(separator: "\n")
-        draft.body = "\n\nOn \(stamp), \(sender.label) wrote:\n\(quoted)"
+        draft.quote = Quote(intro: "On \(stamp), \(sender.label) wrote:", text: content.text, html: content.html)
         return draft
     }
 
@@ -129,6 +129,9 @@ public enum Outgoing {
             }
             total += size
         }
+        for picture in draft.quote?.pictures ?? [] {
+            total += (try? picture.file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
         if total > 20_000_000 { review.warnings.append("The attachments are large, so some mail servers may reject them.") }
         if draft.subject.trimmingCharacters(in: .whitespaces).isEmpty { review.warnings.append("There is no subject.") }
         let text = written(draft.body)
@@ -176,8 +179,15 @@ public enum Outgoing {
         }
         headers += ["MIME-Version: 1.0", "User-Agent: Sudora"]
 
+        let pictures = (draft.quote?.pictures ?? []).compactMap { picture in
+            (try? Data(contentsOf: picture.file.url)).map {
+                encoded(Piece(type: picture.file.type, headers: ["Content-ID: <\(clean(picture.id))>", "Content-Disposition: inline; "
+                    + parameter("filename", picture.file.name)], data: $0))
+            }
+        }
+        let page = text("text/html", draft.html)
         let alternative = multipart("alternative", [
-            text("text/plain", draft.body), text("text/html", html(draft.body))
+            text("text/plain", draft.text), pictures.isEmpty ? page : multipart("related", [page] + pictures)
         ] + files.filter { $0.type.hasPrefix("text/calendar") }.map(encoded))
         let attachments = files.filter { !$0.type.hasPrefix("text/calendar") }.map(encoded)
         let body = attachments.isEmpty ? alternative : multipart("mixed", [alternative] + attachments)
@@ -257,6 +267,8 @@ public enum Outgoing {
         }.joined(separator: "\r\n")
     }
 
+    static let quoted = "margin:0 0 0 8px;padding-left:12px;border-left:2px solid #c9ced6"
+
     static func html(_ body: String) -> String {
         var result = ""
         var depth = 0
@@ -269,13 +281,11 @@ public enum Outgoing {
                 if rest.first == " " { rest = rest.dropFirst() }
             }
             while depth < level {
-                result += "<blockquote style=\"margin:0 0 0 8px;padding-left:12px;border-left:2px solid #c9ced6\">"
+                result += "<blockquote style=\"\(quoted)\">"
                 depth += 1
             }
             while depth > level { result += "</blockquote>"; depth -= 1 }
-            let text = HTMLText.escape(String(rest)).replacing(/https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/) {
-                "<a href=\"\($0.0)\">\($0.0)</a>"
-            }
+            let text = HTMLText.linked(HTMLText.escape(String(rest)))
             result += text + "<br>\n"
         }
         return "<div>" + result + String(repeating: "</blockquote>", count: depth) + "</div>"

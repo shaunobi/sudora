@@ -75,7 +75,8 @@ enum MailPanel: Identifiable {
     private var account: MailAccount?
     private var sample: [MailThread] = []
     private var anchor: (reader: CGFloat, list: CGFloat)?
-    private var afterPanel: (() -> Void)?
+    private var opening = false
+    private var afterPanel: (@MainActor @Sendable () -> Void)?
     private var edits = 0
     private var source = 0
     private var reloading = false
@@ -373,14 +374,30 @@ enum MailPanel: Identifiable {
         guard let inbox, inbox.thread.messages.contains(where: { $0.draft != nil }) else { return }
         for draft in drafts {
             let key = draft.key(own: own.email)
-            if inbox.thread.messages.contains(where: { $0.id == key && $0.draft != nil }) { contents[key] = draft.content }
+            if inbox.thread.messages.contains(where: { $0.id == key && $0.draft != nil }) {
+                contents[key] = draft.content
+                loadPictures(draft, key)
+            }
+        }
+    }
+
+    private func loadPictures(_ draft: Draft, _ key: String) {
+        guard let pictures = draft.quote?.pictures, !pictures.isEmpty, inline[key] == nil else { return }
+        inline[key] = [:]
+        Task {
+            inline[key] = await Task.detached {
+                Dictionary(pictures.compactMap { picture in
+                    (try? Data(contentsOf: picture.file.url)).map { (picture.id, "data:\(picture.file.type);base64,\($0.base64EncodedString())") }
+                }) { first, _ in first }
+            }.value
         }
     }
 
     private func loadInline() {
-        guard let message = inbox?.message, let account, inline[message.id] == nil,
-              let content = contents[message.id], let html = content.html, html.contains("cid:") else { return }
-        let parts = content.parts.filter { $0.contentID.map { html.contains("cid:" + $0) } ?? false && $0.type.hasPrefix("image/") }
+        guard let message = inbox?.message, message.draft == nil, let account, inline[message.id] == nil,
+              let content = contents[message.id] else { return }
+        let parts = content.pictures
+        guard !parts.isEmpty else { return }
         inline[message.id] = [:]
         Task {
             var images: [String: String] = [:]
@@ -545,7 +562,7 @@ enum MailPanel: Identifiable {
         }
         guard var value = inbox else { return }
         if value.message.draft != nil, let draft = drafts.first(where: { $0.key(own: own.email) == value.message.id }) {
-            if action == .edit { write(draft); return }
+            if action == .edit { edit(draft); return }
             if action == .delete { question = .discard(draft); return }
         }
         switch action {
@@ -748,7 +765,7 @@ enum MailPanel: Identifiable {
         if draft.status == .waiting, draft.answer == nil {
             draft.state = .writing
             keep(draft)
-        }
+        } else if drafts.first(where: { $0.id == draft.id }) != draft { keep(draft) }
         if let message = inbox?.message, message.draft == nil { cameFrom = message.id }
         if draft.answer == nil { editing = draft.id }
         let key = draft.key(own: own.email)
@@ -837,7 +854,7 @@ enum MailPanel: Identifiable {
     private func respond(_ kind: Outgoing.Kind, _ message: MailMessage) {
         guard let content = contents[message.id] else { return }
         var draft = Outgoing.draft(kind, to: message, content: content, own: settings?.email ?? "")
-        guard kind == .forward, !content.attachments.isEmpty, account != nil else { write(draft); return }
+        guard kind == .forward, !content.attachments.isEmpty, account != nil else { write(draft, quoting: message, content); return }
         status = "Downloading attachments to forward…"
         Task {
             do {
@@ -846,9 +863,50 @@ enum MailPanel: Identifiable {
                     draft.files.append(.init(url: file, type: part.type))
                 }
                 status = ""
-                write(draft)
+                write(draft, quoting: message, content)
             } catch { problem = "The message can’t be forwarded with its attachments. " + error.localizedDescription }
         }
+    }
+
+    private func edit(_ draft: Draft) {
+        guard let message = inbox?.thread.messages.first(where: { $0.id == draft.replyingTo }), let content = contents[message.id] else {
+            write(draft)
+            return
+        }
+        var restored = draft
+        restored.restoreQuote(of: message, content: content)
+        if restored == draft { write(draft) } else { write(restored, quoting: message, content) }
+    }
+
+    private func write(_ draft: Draft, quoting message: MailMessage, _ content: MessageContent) {
+        guard account != nil, draft.quote != nil, !content.pictures.isEmpty else { write(draft); return }
+        guard !opening else { return }
+        opening = true
+        let shown = inline[message.id] ?? [:]
+        if shown.count < content.pictures.count { status = "Loading the pictures in this message…" }
+        Task {
+            defer { (opening, status) = (false, "") }
+            var draft = draft
+            for (i, part) in content.pictures.enumerated() {
+                let folder = fileFolder(draft.id).appendingPathComponent("Pictures/\(i)")
+                if let file = try? await picture(part, shown[part.contentID!], of: message, to: folder) {
+                    draft.quote?.pictures.append(.init(id: part.contentID!, file: .init(url: file, type: part.type)))
+                }
+            }
+            write(draft)
+        }
+    }
+
+    private func picture(_ part: MessagePart, _ shown: String?, of message: MailMessage, to folder: URL) async throws -> URL {
+        guard let shown, let comma = shown.firstIndex(of: ",") else { return try await download(part, of: message, to: folder) }
+        let name = Self.safe(part.name)
+        return try await Task.detached {
+            guard let data = Data(base64Encoded: String(shown[shown.index(after: comma)...])) else { throw CocoaError(.fileReadCorruptFile) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(name)
+            try data.write(to: file)
+            return file
+        }.value
     }
 
     private func fileFolder(_ draft: UUID) -> URL {

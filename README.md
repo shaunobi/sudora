@@ -35,7 +35,7 @@ The mail server tells Sudora about new inbox mail right away if it supports IMAP
 
 Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
 
-Messages are written in the reader, as part of their thread. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
+Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply, and “Leave out” sends without it. Every message also carries a plain text version. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
 
 | Keys | Action |
 | --- | --- |
@@ -50,6 +50,8 @@ Messages are written in the reader, as part of their thread. ⌘↩ puts a messa
 | $ | Review, then save changes and send waiting messages. |
 | C · R · A · F | New message, reply, reply all, forward. |
 | ⌘↩ · ↩ · Esc | Queue the message to send, edit an unsent message, close it and keep the draft. |
+| ⌘B · ⌘I · ⌘U · ⇧⌘X | Bold, italic, underline, strikethrough. |
+| ⇧⌘7 · ⇧⌘8 · ⌘K | Numbered list, bulleted list, link. Tab and ⇧Tab change a list item’s level. |
 | ⌥T · ⌥R | Show only unread threads, show every thread. |
 | / · G · ⌘R | Search all mail, go to a folder or draft, check for mail. |
 | V · O · I | Load images in this message, open the attachment, show the sending app. |

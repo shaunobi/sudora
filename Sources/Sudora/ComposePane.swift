@@ -10,16 +10,21 @@ struct ComposePane: View {
     @State private var choosing = false
     @State private var suggestions: [Address] = []
     @State private var choice = 0
-    @State private var caret: TextSelection?
+    @State private var height: CGFloat = 0
+    @StateObject private var writing = WritingController()
     @FocusState private var focus: Field?
 
-    enum Field { case to, cc, bcc, subject, body }
+    enum Field { case to, cc, bcc, subject, link }
 
     var body: some View {
         editor
-            .onAppear {
-                caret = TextSelection(insertionPoint: Outgoing.endOfWriting(in: draft.body))
-                focus = draft.to.isEmpty ? .to : .body
+            .task {
+                guard draft.to.isEmpty else { return }
+                for delay in [0, 50, 200] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    if Task.isCancelled || focus != nil && delay > 0 { return }
+                    focus = .to
+                }
             }
             .onChange(of: draft) { mail.typed(draft) }
             .fileImporter(isPresented: $choosing, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
@@ -49,12 +54,25 @@ struct ComposePane: View {
             .textFieldStyle(.plain)
             .padding(16)
             Divider()
-            TextEditor(text: $draft.body, selection: $caret)
-                .font(.system(size: 16)).lineSpacing(3)
-                .scrollContentBackground(.hidden)
-                .focused($focus, equals: .body)
-                .padding(12)
-                .accessibilityLabel("Message")
+            GeometryReader { area in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        WritingEditor(draft: $draft, controller: writing, focused: !draft.to.isEmpty) { height = $0 }
+                            .frame(height: max(height, draft.quote == nil ? area.size.height - 32 : 88))
+                        if let quote = draft.quote {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(quote.intro).foregroundStyle(.secondary).textSelection(.enabled)
+                                Spacer(minLength: 12)
+                                Button("Leave out") { draft.quote = nil; writing.focus() }.buttonStyle(.link)
+                                    .help("Send without the original message")
+                            }
+                            QuotedMail(quote: quote, images: mail.imagesAllowed.contains(draft.replyingTo ?? ""),
+                                       inline: mail.inline[draft.key(own: mail.own.email)] ?? [:]).equatable()
+                        }
+                    }
+                    .padding(16)
+                }
+            }
             if !draft.files.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -75,11 +93,21 @@ struct ComposePane: View {
                 Label(problem, systemImage: "xmark.octagon.fill").foregroundStyle(Color.rose)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
             }
+            if writing.link != nil { linkField }
             Divider()
             HStack(spacing: 12) {
                 Button { choosing = true } label: { Label("Attach…", systemImage: "paperclip") }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                 Button("Delete") { mail.question = .discard(draft) }
+                Divider().frame(height: 18)
+                HStack(spacing: 2) {
+                    format("Bold (⌘B)", "bold", writing.marks.contains(.bold)) { writing.toggle(.bold) }
+                    format("Italic (⌘I)", "italic", writing.marks.contains(.italic)) { writing.toggle(.italic) }
+                    format("Underline (⌘U)", "underline", writing.marks.contains(.underline)) { writing.toggle(.underline) }
+                    format("Bulleted list (⇧⌘8)", "list.bullet", writing.list == .bullet) { writing.toggle(.bullet) }
+                    format("Numbered list (⇧⌘7)", "list.number", writing.list == .number) { writing.toggle(.number) }
+                    format("Link (⌘K)", "link", writing.link != nil) { writing.editLink() }
+                }
                 Spacer()
                 Button("Close", action: escape).keyboardShortcut(.cancelAction)
                 Button("Queue to send (⌘↩)", action: queue)
@@ -91,6 +119,33 @@ struct ComposePane: View {
         }
         .background(.white)
         .dropDestination(for: URL.self) { files, _ in add(files); return true }
+    }
+
+    private func format(_ name: String, _ symbol: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: symbol).frame(width: 28, height: 24)
+                .background(on ? Color.paleTurquoise : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusable(false)
+        .help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var linkField: some View {
+        HStack(spacing: 12) {
+            Text("Link").foregroundStyle(.secondary)
+            TextField("Link", text: Binding { writing.link ?? "" } set: { writing.link = $0 }, prompt: Text("example.com"))
+                .labelsHidden().textFieldStyle(.roundedBorder).focused($focus, equals: .link)
+                .onAppear { focus = .link }
+                .onSubmit { finishLink() }
+            Button("Done", action: finishLink)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private func finishLink() {
+        let typed = writing.link?.trimmingCharacters(in: .whitespaces) ?? ""
+        if typed.isEmpty || Writing.link(typed) != nil { writing.finishLink(typed) }
     }
 
     @ViewBuilder private func people(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
@@ -143,10 +198,29 @@ struct ComposePane: View {
     }
 
     private func escape() {
-        if suggestions.isEmpty { mail.closeEditor() } else { suggestions = [] }
+        if writing.link != nil { writing.finishLink(nil) }
+        else if suggestions.isEmpty { mail.closeEditor() } else { suggestions = [] }
     }
 
     private func queue() {
         Task { problems = await mail.queue(draft) }
+    }
+}
+
+private struct QuotedMail: View, Equatable {
+    let quote: Quote
+    let images: Bool
+    let inline: [String: String]
+
+    var body: some View {
+        MailBody(id: "quote", content: content, images: images, inline: inline) { _ in } pictured: { _ in } mailto: { _ in }
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 2) }
+    }
+
+    private var content: MessageContent {
+        var content = MessageContent()
+        (content.text, content.html) = (quote.text, quote.html)
+        return content
     }
 }

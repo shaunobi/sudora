@@ -135,11 +135,16 @@ public struct MessageContent: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public var attachments: [MessagePart] {
+    public var pictures: [MessagePart] {
         parts.filter { part in
-            guard let id = part.contentID, let html, part.type.hasPrefix("image/") else { return true }
-            return !html.contains("cid:" + id)
+            guard let id = part.contentID, let html, part.type.hasPrefix("image/") else { return false }
+            return html.contains("cid:" + id)
         }
+    }
+
+    public var attachments: [MessagePart] {
+        let pictures = pictures
+        return parts.filter { !pictures.contains($0) }
     }
 }
 

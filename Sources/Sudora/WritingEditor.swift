@@ -1,0 +1,431 @@
+import AppKit
+import SudoraCore
+import SwiftUI
+
+@MainActor extension Writing {
+    static let size: CGFloat = 16
+    private static let indent: CGFloat = 36
+
+    private static let markers: [List: [NSTextList]] = [
+        .bullet: ["{disc}", "{circle}", "{square}"].map { NSTextList(markerFormat: .init(rawValue: $0), options: 0) },
+        .number: (0..<3).map { _ in NSTextList(markerFormat: .init(rawValue: "{decimal}."), options: 0) }
+    ]
+
+    static func font(bold: Bool, italic: Bool) -> NSFont {
+        let font = NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        return italic ? NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(bold ? [.italic, .bold] : .italic), size: size) ?? font : font
+    }
+
+    static func style(_ lists: [List]) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        style.textLists = lists.enumerated().map { markers[$1]![$0 % 3] }
+        style.headIndent = indent * CGFloat(lists.count)
+        return style
+    }
+
+    static func lists(_ style: Any?) -> [List] {
+        (style as? NSParagraphStyle)?.textLists.map { $0.markerFormat.rawValue.contains("{decimal}") ? .number : .bullet } ?? []
+    }
+
+    static var plainAttributes: [NSAttributedString.Key: Any] {
+        [.font: font(bold: false, italic: false), .foregroundColor: NSColor.textColor, .paragraphStyle: style([])]
+    }
+
+    var attributed: NSAttributedString {
+        let result = NSMutableAttributedString()
+        for (i, paragraph) in paragraphs.enumerated() {
+            let style = Self.style(paragraph.lists)
+            let start = result.length
+            for run in paragraph.runs {
+                var attributes = Self.plainAttributes
+                attributes[.font] = Self.font(bold: run.bold, italic: run.italic)
+                if run.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+                if run.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+                if let link = run.link.flatMap(URL.init) { attributes[.link] = link }
+                result.append(NSAttributedString(string: run.text, attributes: attributes))
+            }
+            if i < paragraphs.count - 1 { result.append(NSAttributedString(string: "\n", attributes: Self.plainAttributes)) }
+            result.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: result.length - start))
+        }
+        return result
+    }
+
+    init(_ string: NSAttributedString) {
+        let text = string.string as NSString
+        var result: [Paragraph] = []
+        var place = 0
+        repeat {
+            var end = 0, contentsEnd = 0
+            text.getParagraphStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: place, length: 0))
+            let lists = end > place ? Self.lists(string.attribute(.paragraphStyle, at: place, effectiveRange: nil)) : []
+            if !lists.isEmpty, let marker = text.substring(with: NSRange(location: place, length: contentsEnd - place)).firstMatch(of: /^\t[^\t]{1,8}\t/) {
+                place += marker.0.utf16.count
+            }
+            var runs: [Run] = []
+            string.enumerateAttributes(in: NSRange(location: place, length: contentsEnd - place)) { attributes, range, _ in
+                var run = Run(text.substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: ""))
+                guard !run.text.isEmpty else { return }
+                let traits = (attributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+                (run.bold, run.italic) = (traits.contains(.bold), traits.contains(.italic))
+                run.underline = attributes[.link] == nil && (attributes[.underlineStyle] as? Int ?? 0) != 0
+                run.strike = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
+                let link = (attributes[.link] as? URL)?.absoluteString ?? attributes[.link] as? String
+                if let link, link.contains(/^(?i)(https?|mailto):/), !(Writing.same(link, run.text) && run.text.contains(/^(?i)https?:/)) { run.link = link }
+                runs.append(run)
+            }
+            result.append(Paragraph(runs, lists: lists))
+            if end == text.length, contentsEnd < end { result.append(Paragraph([])) }
+            place = end
+        } while place < text.length
+        self.init(result)
+    }
+}
+
+@MainActor
+final class WritingController: ObservableObject {
+    enum Mark { case bold, italic, underline, strike }
+
+    fileprivate(set) weak var view: WritingText?
+    @Published fileprivate(set) var marks: Set<Mark> = []
+    @Published fileprivate(set) var list: Writing.List?
+    @Published var link: String?
+
+    func toggle(_ mark: Mark) { view?.toggle(mark) }
+    func toggle(_ list: Writing.List) { view?.toggle(list) }
+
+    func editLink() { link = view?.currentLink() ?? "" }
+
+    func finishLink(_ typed: String?) {
+        link = nil
+        if let typed { view?.setLink(typed.isEmpty ? nil : Writing.link(typed)) }
+        focus()
+    }
+
+    func focus() { if let view { view.window?.makeFirstResponder(view) } }
+}
+
+struct WritingEditor: NSViewRepresentable {
+    @Binding var draft: Draft
+    let controller: WritingController
+    let focused: Bool
+    let measured: (CGFloat) -> Void
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: WritingEditor
+        let undo = UndoManager()
+        init(_ parent: WritingEditor) { self.parent = parent }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? WritingText, !view.hasMarkedText() else { return }
+            let writing = Writing(view.attributedString())
+            var draft = parent.draft
+            draft.rich = writing.isPlain ? nil : writing
+            draft.body = writing.text
+            parent.draft = draft
+            view.measure()
+            view.report()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) { (notification.object as? WritingText)?.report() }
+
+        func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
+            view.setSelectedRange(NSRange(location: index, length: 0))
+            return true
+        }
+
+        func textView(_ view: NSTextView, shouldChangeTypingAttributes old: [String: Any], toAttributes new: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            guard new[.link] != nil else { return new }
+            let place = view.selectedRange().location
+            let storage = view.textStorage!
+            if place < storage.length, storage.attribute(.link, at: place, effectiveRange: nil) != nil { return new }
+            return new.filter { $0.key != .link }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> WritingText {
+        let view = WritingText(usingTextLayoutManager: true)
+        view.setUp()
+        view.controller = controller
+        controller.view = view
+        view.textStorage?.setAttributedString((draft.rich ?? Writing(plain: draft.body)).attributed)
+        view.typingAttributes = Writing.plainAttributes
+        view.setSelectedRange(NSRange(Outgoing.endOfWriting(in: view.string)..<Outgoing.endOfWriting(in: view.string), in: view.string))
+        view.claimsFocus = focused
+        view.delegate = context.coordinator
+        view.measured = measured
+        return view
+    }
+
+    func updateNSView(_ view: WritingText, context: Context) {
+        context.coordinator.parent = self
+        view.measured = measured
+    }
+}
+
+final class WritingText: NSTextView {
+    weak var controller: WritingController?
+    var measured: ((CGFloat) -> Void)?
+    var claimsFocus = false
+    private var responder: NSKeyValueObservation?
+    private var height: CGFloat = 0
+    private var following = false
+
+    func setUp() {
+        isRichText = true
+        importsGraphics = false
+        allowsUndo = true
+        drawsBackground = false
+        usesFontPanel = false
+        usesInspectorBar = false
+        isVerticallyResizable = false
+        isAutomaticLinkDetectionEnabled = true
+        isContinuousSpellCheckingEnabled = true
+        textContainer?.widthTracksTextView = true
+        textContainer?.lineFragmentPadding = 0
+        insertionPointColor = NSColor(Color.deepTurquoise)
+        linkTextAttributes = [.foregroundColor: NSColor(Color.deepTurquoise), .underlineStyle: NSUnderlineStyle.single.rawValue]
+        setAccessibilityLabel("Message")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        responder = window?.observe(\.firstResponder) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.keepFocus() }
+        }
+        DispatchQueue.main.async { self.keepFocus() }
+    }
+
+    private func keepFocus() {
+        guard claimsFocus, let window, window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return }
+        if window.firstResponder !== window, let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) { return }
+        window.makeFirstResponder(self)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        claimsFocus = true
+        return super.becomeFirstResponder()
+    }
+
+    override func updateDragTypeRegistration() { unregisterDraggedTypes() }
+
+    override func setFrameSize(_ size: NSSize) {
+        let changed = abs(size.width - frame.width) > 0.5
+        super.setFrameSize(size)
+        if changed { measure() }
+        if following {
+            following = false
+            scrollRangeToVisible(selectedRange())
+        }
+    }
+
+    func measure() {
+        guard frame.width > 0, let layout = textLayoutManager else { return }
+        layout.ensureLayout(for: layout.documentRange)
+        let needed = ceil(layout.usageBoundsForTextContainer.height) + 4
+        guard abs(needed - height) > 0.5 else { return }
+        following = height > 0
+        height = needed
+        DispatchQueue.main.async { self.measured?(needed) }
+    }
+
+    override func scrollRangeToVisible(_ range: NSRange) {
+        guard let window else { return }
+        let caret = firstRect(forCharacterRange: range, actualRange: nil)
+        guard caret.height > 0, caret.minY.isFinite else { return }
+        scrollToVisible(convert(window.convertFromScreen(caret), from: nil).insetBy(dx: 0, dy: -12))
+    }
+
+    private var paragraphs: NSRange { (string as NSString).paragraphRange(for: selectedRange()) }
+
+    private func lists(at place: Int) -> [Writing.List] {
+        place < textStorage!.length ? Writing.lists(textStorage!.attribute(.paragraphStyle, at: place, effectiveRange: nil))
+            : Writing.lists(typingAttributes[.paragraphStyle])
+    }
+
+    func report() {
+        let attributes = selectedRange().length == 0 ? typingAttributes : textStorage!.attributes(at: selectedRange().location, effectiveRange: nil)
+        let traits = (attributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+        var marks: Set<WritingController.Mark> = []
+        if traits.contains(.bold) { marks.insert(.bold) }
+        if traits.contains(.italic) { marks.insert(.italic) }
+        if attributes[.underlineStyle] as? Int ?? 0 != 0 { marks.insert(.underline) }
+        if attributes[.strikethroughStyle] as? Int ?? 0 != 0 { marks.insert(.strike) }
+        let list = lists(at: paragraphs.location).last
+        DispatchQueue.main.async { [weak controller] in
+            guard let controller else { return }
+            if controller.marks != marks { controller.marks = marks }
+            if controller.list != list { controller.list = list }
+        }
+    }
+
+    private func change(_ range: NSRange, _ edit: (NSTextStorage) -> Void) {
+        guard range.length > 0, shouldChangeText(in: range, replacementString: nil) else { return }
+        textStorage!.beginEditing()
+        edit(textStorage!)
+        textStorage!.endEditing()
+        didChangeText()
+    }
+
+    private static func set(_ mark: WritingController.Mark, _ on: Bool, in attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        var attributes = attributes
+        let traits = (attributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits ?? []
+        switch mark {
+        case .bold: attributes[.font] = Writing.font(bold: on, italic: traits.contains(.italic))
+        case .italic: attributes[.font] = Writing.font(bold: traits.contains(.bold), italic: on)
+        case .underline: attributes[.underlineStyle] = on ? NSUnderlineStyle.single.rawValue : nil
+        case .strike: attributes[.strikethroughStyle] = on ? NSUnderlineStyle.single.rawValue : nil
+        }
+        return attributes
+    }
+
+    func toggle(_ mark: WritingController.Mark) {
+        let on = !(controller?.marks.contains(mark) ?? false)
+        breakUndoCoalescing()
+        change(selectedRange()) { storage in
+            storage.enumerateAttributes(in: selectedRange()) { attributes, range, _ in
+                storage.setAttributes(Self.set(mark, on, in: attributes), range: range)
+            }
+        }
+        typingAttributes = Self.set(mark, on, in: typingAttributes)
+        report()
+    }
+
+    private func setLists(_ edit: ([Writing.List]) -> [Writing.List]) {
+        let selection = selectedRange()
+        breakUndoCoalescing()
+        undoManager?.beginUndoGrouping()
+        if NSMaxRange(paragraphs) == textStorage!.length, paragraphs.length == 0 || selection.location == textStorage!.length {
+            let end = NSRange(location: textStorage!.length, length: 0)
+            if shouldChangeText(in: end, replacementString: "\n") {
+                textStorage!.append(NSAttributedString(string: "\n", attributes: typingAttributes))
+                didChangeText()
+            }
+            setSelectedRange(selection)
+        }
+        change(paragraphs) { storage in
+            let all = paragraphs
+            var place = all.location
+            while place < NSMaxRange(all) {
+                let whole = (string as NSString).paragraphRange(for: NSRange(location: place, length: 0))
+                storage.addAttribute(.paragraphStyle, value: Writing.style(edit(lists(at: place))), range: whole)
+                place = NSMaxRange(whole)
+            }
+        }
+        undoManager?.endUndoGrouping()
+        setSelectedRange(selection)
+        typingAttributes[.paragraphStyle] = Writing.style(lists(at: paragraphs.location))
+        report()
+    }
+
+    func toggle(_ list: Writing.List) {
+        let off = lists(at: paragraphs.location).last == list
+        setLists { off ? [] : $0.isEmpty ? [list] : $0.dropLast() + [list] }
+    }
+
+    private var linkRange: NSRange? {
+        let selection = selectedRange()
+        guard selection.length == 0, textStorage!.length > 0 else { return nil }
+        for place in [selection.location, selection.location - 1] where place >= 0 && place < textStorage!.length {
+            var range = NSRange()
+            if textStorage!.attribute(.link, at: place, longestEffectiveRange: &range, in: NSRange(location: 0, length: textStorage!.length)) != nil { return range }
+        }
+        return nil
+    }
+
+    func currentLink() -> String? {
+        let place = linkRange?.location ?? selectedRange().location
+        guard place < textStorage!.length else { return nil }
+        let link = textStorage!.attribute(.link, at: place, effectiveRange: nil)
+        return (link as? URL)?.absoluteString ?? link as? String
+    }
+
+    func setLink(_ link: String?) {
+        let range = linkRange ?? selectedRange()
+        breakUndoCoalescing()
+        if range.length > 0 {
+            change(range) { storage in
+                if let url = link.flatMap(URL.init) { storage.addAttribute(.link, value: url, range: range) } else { storage.removeAttribute(.link, range: range) }
+            }
+            setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+        } else if let link, let url = URL(string: link) {
+            var attributes = typingAttributes
+            attributes[.link] = url
+            insertText(NSAttributedString(string: link.replacing(/^mailto:/, with: ""), attributes: attributes), replacementRange: range)
+        }
+        typingAttributes[.link] = nil
+    }
+
+    override func insertText(_ text: Any, replacementRange: NSRange) {
+        super.insertText(text, replacementRange: replacementRange)
+        guard text as? String == " ", selectedRange().length == 0 else { return }
+        let start = paragraphs.location
+        let length = selectedRange().location - start
+        guard length <= 3, lists(at: start).isEmpty else { return }
+        let typed = NSRange(location: start, length: length)
+        let list: Writing.List
+        switch (string as NSString).substring(with: typed) {
+        case "- ", "* ": list = .bullet
+        case "1. ", "1) ": list = .number
+        default: return
+        }
+        breakUndoCoalescing()
+        super.insertText("", replacementRange: typed)
+        toggle(list)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        let level = lists(at: paragraphs.location).count
+        if level == 0 { super.insertTab(sender) } else if level < 6 { setLists { $0 + $0.suffix(1) } }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if lists(at: paragraphs.location).isEmpty { window?.selectPreviousKeyView(self) } else { setLists { $0.dropLast() } }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let selection = selectedRange()
+        if selection.length == 0, selection.location == paragraphs.location, !lists(at: selection.location).isEmpty { setLists { $0.dropLast() } }
+        else { super.deleteBackward(sender) }
+    }
+
+    override func paste(_ sender: Any?) { paste(from: .general) }
+
+    func paste(from board: NSPasteboard) {
+        var found: NSAttributedString?
+        if let data = board.data(forType: .rtf) { found = NSAttributedString(rtf: data, documentAttributes: nil) }
+        else if let html = board.string(forType: .html) {
+            let safe = html.replacing(/(?is)<(style|script|head)\b.*?<\/\1\s*>/, with: "")
+                .replacing(/(?i)<\/?(img|picture|link|meta|base|iframe|object|embed|video|audio|source|input|svg)\b[^>]*>/, with: "")
+                .replacing(/(?i)url\s*\([^)]*\)/, with: "none")
+            found = NSAttributedString(html: Data(safe.utf8), options: [.characterEncoding: String.Encoding.utf8.rawValue], documentAttributes: nil)
+        }
+        breakUndoCoalescing()
+        if let writing = found.map(Writing.init), !writing.isPlain {
+            insertText(writing.attributed, replacementRange: selectedRange())
+        } else if let text = board.string(forType: .string) ?? found?.string {
+            insertText(text, replacementRange: selectedRange())
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, let key = MailKey(event: event), key.command, !key.option else { return super.performKeyEquivalent(with: event) }
+        switch (key.key, key.shift) {
+        case ("B", false): toggle(.bold)
+        case ("I", false): toggle(.italic)
+        case ("U", false): toggle(.underline)
+        case ("X", true): toggle(.strike)
+        case ("7", true), ("&", true): toggle(.number)
+        case ("8", true), ("*", true): toggle(.bullet)
+        case ("K", false): controller?.editLink()
+        case ("Z", false): undoManager?.undo()
+        case ("Z", true): undoManager?.redo()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}

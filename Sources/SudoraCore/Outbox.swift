@@ -19,7 +19,8 @@ extension Draft {
 
     public var content: MessageContent {
         var content = MessageContent()
-        (content.text, content.subject) = (body, subject)
+        (content.text, content.subject) = (text, subject)
+        if rich != nil || quote?.html != nil { content.html = html }
         (content.to, content.cc) = (Address.list(to), Address.list(cc) + Address.list(bcc))
         return content
     }
@@ -32,6 +33,7 @@ extension Outgoing {
         draft.to = join([organizer])
         draft.subject = (answer == .accept ? "Accepted: " : "Declined: ") + invitation.title
         draft.body = "\(own.label) has \(answer == .accept ? "accepted" : "declined") this invitation."
+        draft.quote = nil
         (draft.invitation, draft.answer) = (text, answer)
         (draft.state, draft.queuedAt) = (.waiting, .now)
         return draft

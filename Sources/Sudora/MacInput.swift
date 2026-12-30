@@ -248,7 +248,7 @@ struct ScrollProbe: NSViewRepresentable {
     }
 }
 
-private extension MailKey {
+extension MailKey {
     init?(event: NSEvent) {
         let flags = event.modifierFlags
         guard !flags.contains(.control) else { return nil }
