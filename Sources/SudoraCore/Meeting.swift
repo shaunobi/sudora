@@ -127,6 +127,7 @@ public struct Occurrence: Identifiable, Equatable, Sendable {
     public internal(set) var calendar: URL
     public internal(set) var copies = 1
     public internal(set) var queued = false
+    public internal(set) var disagreement: Disagreement?
     public var id: String { event.uid + "/" + (key.map { String(Int($0.date.timeIntervalSince1970)) } ?? "") }
     public var start: Date { event.start.date }
     public var end: Date { event.end.date }

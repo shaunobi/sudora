@@ -83,6 +83,20 @@ enum EventWords {
         return "\(count) \(unit)\(count == 1 ? "" : "s") before"
     }
 
+    static func disagreement(_ about: Disagreement) -> String {
+        var lines: [String] = []
+        if about.without > 0 {
+            let who = about.without > 1 ? "\(about.without) of this event’s \(about.copies) copies" + (about.inNewest ? "" : ", including the newest,") + " don’t"
+                : about.inNewest ? "One of this event’s \(about.copies) copies doesn’t" : "The newest of this event’s \(about.copies) copies doesn’t"
+            lines.append(who + " have it on this date. It may have been cancelled.")
+        }
+        if !about.times.isEmpty {
+            let times = about.times.map { $0.start.formatted(date: .abbreviated, time: .shortened) + " – " + $0.end.formatted(date: .omitted, time: .shortened) }
+            lines.append("Other copies say " + times.joined(separator: ", ") + ".")
+        }
+        return lines.joined(separator: " ")
+    }
+
     static func linked(_ text: String) -> AttributedString {
         var result = AttributedString(text)
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
@@ -112,6 +126,16 @@ struct EventDetails: View {
                             Button("Discard") { calendar.discard(event.uid) }.buttonStyle(.link)
                         }
                         .font(.callout).foregroundStyle(Color.ink)
+                        .padding(9).background(Color.amber.opacity(0.4), in: .rect(cornerRadius: 9))
+                    }
+                    if let about = one?.disagreement {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(EventWords.disagreement(about), systemImage: "exclamationmark.triangle.fill").fixedSize(horizontal: false, vertical: true)
+                            Button("Ignore the other copies") { calendar.perform(.ignoreCopies) }.buttonStyle(.link)
+                                .help("Shows only the newest copy of this event. Nothing on the server changes.")
+                        }
+                        .font(.callout).foregroundStyle(Color.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(9).background(Color.amber.opacity(0.4), in: .rect(cornerRadius: 9))
                     }
                     Text(event.title.isEmpty ? "(No title)" : event.title).font(.title2.bold()).strikethrough(event.cancelled).textSelection(.enabled)

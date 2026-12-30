@@ -101,8 +101,36 @@ public actor CalendarAccount {
     private func best(_ entries: [CalendarDatabase.Entry], _ calendars: [URL: CalendarInfo]) -> (entry: CalendarDatabase.Entry, meeting: Meeting)? {
         entries.compactMap { entry in Meeting(entry.text).map { (entry, $0) } }.max { a, b in
             let mine = { (entry: CalendarDatabase.Entry) in calendars[entry.calendar].map { ($0.shared ? 0 : 2) + ($0.writable ? 1 : 0) } ?? 0 }
-            return (mine(a.0), a.1.version.0, a.1.version.1) < (mine(b.0), b.1.version.0, b.1.version.1)
+            let whole = { (meeting: Meeting) in meeting.master == nil ? 0 : 1 }
+            return (mine(a.0), whole(a.1), a.1.version.0, a.1.version.1) < (mine(b.0), whole(b.1), b.1.version.0, b.1.version.1)
         }
+    }
+
+    private func others(_ entries: [CalendarDatabase.Entry], than file: URL?, in calendar: URL, settled: Set<String>) -> [OtherCopy] {
+        entries.compactMap { entry -> (Meeting, OtherCopy)? in
+            let id = Self.settling(entry)
+            guard entry.calendar == calendar, entry.url != file, !settled.contains(id), let meeting = Meeting(entry.text) else { return nil }
+            let days = settled.compactMap { $0.hasPrefix(id + " ") ? Double($0.dropFirst(id.count + 1)) : nil }
+            return (meeting, OtherCopy(meeting: meeting, settled: Set(days.map { Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0)) })))
+        }
+        .sorted { $0.0.version > $1.0.version }.map(\.1)
+    }
+
+    private static func settling(_ entry: CalendarDatabase.Entry) -> String { "copy \(entry.url.absoluteString) \(entry.tag)" }
+
+    private func settle(_ change: inout CalendarChange, at key: EventTime?) async throws {
+        let gone = Set(change.extras.map(\.url))
+        let ids = try await db.entries(change.uid).filter { $0.calendar == change.calendar && $0.url != change.file?.url && !gone.contains($0.url) }
+            .map { Self.settling($0) + (key.map { " \($0.date.timeIntervalSince1970)" } ?? "") }
+        if !ids.isEmpty { change.settles = Array(Set(change.settles ?? []).union(ids)).sorted() }
+    }
+
+    public func ignoreOtherCopies(of occurrence: Occurrence) async throws {
+        let now = try await current(occurrence.event.uid), file = now.change?.file?.url ?? now.entry?.url
+        let dismissed = try await db.dismissed()
+        let ids = now.entries.filter { $0.calendar == occurrence.calendar && $0.url != file }.map(Self.settling).filter { !dismissed.contains($0) }
+        for id in ids { try await db.dismiss(id) }
+        record(ids.map { .dismissed($0) })
     }
 
     private func merged(_ entries: [CalendarDatabase.Entry], in range: Range<Date>, visibleOnly: Bool = true) async throws -> [Occurrence] {
@@ -113,14 +141,20 @@ public actor CalendarAccount {
             if let uid = Meeting.uid(entry.text) { groups[uid, default: []].append(entry) }
         }
         var result: [Occurrence] = []
-        for (uid, entries) in groups where changes[uid] == nil {
+        let repeated = Set(try await db.repeatedUIDs()), dismissed = try await db.dismissed()
+        for (uid, found) in groups where changes[uid] == nil {
+            let entries = repeated.contains(uid) ? try await db.entries(uid).filter { !visibleOnly || calendars[$0.calendar]?.visible != false } : found
             guard let (entry, meeting) = best(entries, calendars) else { continue }
             let copies = entries.count { $0.calendar == entry.calendar }
-            result += meeting.occurrences(in: range, calendar: entry.calendar).map { var one = $0; one.copies = copies; return one }
+            result += meeting.occurrences(in: range, calendar: entry.calendar, comparedWith: others(entries, than: entry.url, in: entry.calendar, settled: dismissed))
+                .map { var one = $0; one.copies = copies; return one }
         }
         for change in changes.values where !visibleOnly || calendars[change.calendar]?.visible != false {
             guard let meeting = change.text.flatMap(Meeting.init) else { continue }
-            result += meeting.occurrences(in: range, calendar: change.calendar).map {
+            let gone = Set(change.extras.map(\.url)), settled = dismissed.union(change.settles ?? [])
+            let entries = repeated.contains(change.uid) ? try await db.entries(change.uid).filter { !gone.contains($0.url) } : []
+            let others = others(entries, than: change.file?.url, in: change.calendar, settled: settled)
+            result += meeting.occurrences(in: range, calendar: change.calendar, comparedWith: others).map {
                 var one = $0
                 (one.queued, one.copies) = (true, 1 + change.extras.count)
                 return one
@@ -189,8 +223,10 @@ public actor CalendarAccount {
         guard edited != original.event || calendar != change.calendar else { return }
         var steps: [Step] = []
         if edited != original.event {
+            let old = meeting.dates
             let split = meeting.save(edited, from: original, scope: scope, own: own)
             change.text = meeting.text
+            if meeting.dates != old { try await settle(&change, at: scope == .one ? original.key : nil) }
             if let split { steps.append(try await queue(CalendarChange(uid: split.uid, calendar: calendar, text: split.text))) }
         }
         if scope == .all || original.key == nil { change.calendar = calendar }
@@ -200,7 +236,10 @@ public actor CalendarAccount {
 
     public func delete(_ occurrence: Occurrence, scope: Meeting.Scope) async throws {
         var (change, meeting) = try await editable(occurrence.event.uid)
-        if meeting.delete(occurrence, scope: scope, own: own) { change.text = meeting.text } else {
+        if meeting.delete(occurrence, scope: scope, own: own) {
+            change.text = meeting.text
+            try await settle(&change, at: scope == .one ? occurrence.key : nil)
+        } else {
             change.text = nil
             change.extras = try await extras(of: change)
         }
@@ -212,25 +251,33 @@ public actor CalendarAccount {
         return try await db.entries(change.uid).filter { mine.contains($0.calendar) && $0.url != change.file?.url }.map { .init(url: $0.url, tag: $0.tag) }
     }
 
-    public func cleanUp() async throws -> Int {
-        var steps: [Step] = [], count = 0
+    public func cleanUp() async throws -> (extra: Int, unclear: Int) {
+        var steps: [Step] = [], count = 0, unclear = 0
+        let dismissed = try await db.dismissed()
         let mine = Set(try await db.calendars().filter { $0.writable && !$0.shared }.map(\.url))
         for uid in try await db.repeatedUIDs() {
             let now = try await current(uid)
             guard now.change == nil, let entry = now.entry, mine.contains(entry.calendar) else { continue }
             let extras = now.entries.filter { $0.calendar == entry.calendar && $0.url != entry.url }.map { CalendarChange.File(url: $0.url, tag: $0.tag) }
             guard !extras.isEmpty else { continue }
+            let dates = now.meeting?.dates
+            guard others(now.entries, than: entry.url, in: entry.calendar, settled: dismissed).allSatisfy({ $0.meeting.dates == dates }) else {
+                unclear += 1
+                continue
+            }
             count += extras.count
             steps.append(try await queue(CalendarChange(uid: uid, calendar: entry.calendar, file: .init(url: entry.url, tag: entry.tag),
                                                         extras: extras, base: entry.text, text: entry.text, tellsGuests: false)))
         }
         record(steps)
-        return count
+        return (count, unclear)
     }
 
     public func answer(_ status: Guest.Status, to occurrence: Occurrence, scope: Meeting.Scope) async throws {
         var (change, meeting) = try await editable(occurrence.event.uid)
+        let old = meeting.dates
         meeting.answer(status, own: own, at: scope == .one ? occurrence.key : nil)
+        if meeting.dates != old { try await settle(&change, at: occurrence.key) }
         change.text = meeting.text
         record([try await queue(change)])
     }
@@ -336,6 +383,7 @@ public actor CalendarAccount {
             guard let settings, let text = update.text, let invitation = Meeting(text) else { return [] }
             (change, meeting) = (CalendarChange(uid: update.uid, calendar: settings.calendar), invitation)
         }
+        let old = meeting.dates
         switch update.kind {
         case .invitation, .changed:
             guard let answer else { return [] }
@@ -358,6 +406,7 @@ public actor CalendarAccount {
         }
         meeting.prepareToStore(keepingAgents: overview.sendsInvitations)
         change.text = meeting.text
+        if meeting.dates != old { try await settle(&change, at: update.key) }
         return [try await queue(change)]
     }
 
@@ -409,6 +458,7 @@ public actor CalendarAccount {
                     let touched = try await store(&change, server)
                     (change.saved, change.stored) = (true, change.text)
                     try await db.save(change)
+                    for id in change.settles ?? [] { try await db.dismiss(id) }
                     outcome.saved += 1
                     for (calendar, url) in touched {
                         let copies = try await server.files([url], in: calendar)

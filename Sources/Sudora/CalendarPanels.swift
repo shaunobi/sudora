@@ -20,7 +20,7 @@ struct CalendarSheet: View {
             }, close: close)
         case .goTo: DateChooser(calendar: calendar)
         case .scope(let question): scope(question)
-        case .cleanUp(let count): cleaned(count)
+        case .cleanUp(let count, let unclear): cleaned(count, unclear)
         case .review(let changes): CalendarReview(changes: changes, calendar: calendar)
         }
     }
@@ -45,12 +45,17 @@ struct CalendarSheet: View {
         .padding(24).frame(width: 360)
     }
 
-    private func cleaned(_ count: Int) -> some View {
+    private func cleaned(_ count: Int, _ unclear: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(count == 0 ? "No duplicate copies" : "\(count.formatted()) extra \(count == 1 ? "copy" : "copies") found").font(.title3.bold())
-            Text(count == 0 ? "Every event is stored once in your calendars."
+            Text(count == 0 ? unclear == 0 ? "No duplicate copies" : "No copies to remove" : "\(count.formatted()) extra \(count == 1 ? "copy" : "copies") found").font(.title3.bold())
+            if count > 0 || unclear == 0 { Text(count == 0 ? "Every event is stored once in your calendars."
                  : "Your calendar holds the same events more than once. Sudora keeps the newest copy of each and deletes the rest when you save with $. Nobody is notified. Undo takes this back.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if unclear > 0 {
+                Label("\(unclear.formatted()) \(unclear == 1 ? "event was" : "events were") left alone because \(unclear == 1 ? "its" : "their") copies have different dates. Open the event, check the date, then choose “Ignore the other copies”.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack { Spacer(); Button("Done", action: close).keyboardShortcut(.defaultAction) }
         }
         .padding(24).frame(width: 420)

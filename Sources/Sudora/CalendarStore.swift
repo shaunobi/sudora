@@ -25,7 +25,7 @@ import UserNotifications
     }
 
     enum Panel: Identifiable {
-        case commands, calendars, goTo, cleanUp(Int), scope(Question), review([CalendarChange])
+        case commands, calendars, goTo, cleanUp(Int, unclear: Int), scope(Question), review([CalendarChange])
         var id: String {
             switch self {
             case .commands: "commands"
@@ -253,6 +253,7 @@ import UserNotifications
         case .accept, .maybe, .decline: return changes && (update.map { [.invitation, .changed].contains($0.kind) } ?? selection.map(canAnswer) ?? false)
         case .link: return event.flatMap(link) != nil
         case .write: return event.map { !others($0).isEmpty } == true && mail.phase == .ready
+        case .ignoreCopies: return selection?.disagreement != nil
         case .new, .cleanUp: return changes && home != nil
         case .save: return changes && queued > 0 && applying == nil
         case .undo: return canUndo && applying == nil
@@ -309,9 +310,10 @@ import UserNotifications
         case .calendars: panel = .calendars
         case .refresh: status = "Checking the calendar…"; Task { await refresh(); await readMail() }
         case .cleanUp: act { [weak self] account in
-            let count = try await account.cleanUp()
-            await MainActor.run { self?.panel = .cleanUp(count) }
+            let found = try await account.cleanUp()
+            await MainActor.run { self?.panel = .cleanUp(found.extra, unclear: found.unclear) }
         }
+        case .ignoreCopies: if let selection { act { try await $0.ignoreOtherCopies(of: selection) } }
         case .commands: panel = .commands
         case .close: if searching { endSearch() } else { select(nil) }
         }

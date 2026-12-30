@@ -17,6 +17,7 @@ public struct CalendarChange: Codable, Equatable, Identifiable, Sendable {
     public internal(set) var calendar: URL
     var file: File?
     var extras: [File] = []
+    var settles: [String]?
     var base: String?
     var stored: String?
     var text: String?
@@ -72,6 +73,7 @@ actor CalendarDatabase {
         CREATE TABLE IF NOT EXISTS calendars(url TEXT PRIMARY KEY, position INTEGER, value BLOB, synced TEXT);
         CREATE TABLE IF NOT EXISTS files(url TEXT PRIMARY KEY, calendar TEXT, tag TEXT, uid TEXT, start REAL, finish REAL, waiting INTEGER, words TEXT, value TEXT);
         CREATE INDEX IF NOT EXISTS file_uid ON files(uid);
+        CREATE INDEX IF NOT EXISTS file_copies ON files(calendar, uid);
         CREATE INDEX IF NOT EXISTS file_finish ON files(finish, start);
         CREATE TABLE IF NOT EXISTS changes(uid TEXT PRIMARY KEY, value BLOB, position INTEGER);
         CREATE TABLE IF NOT EXISTS notices(key TEXT PRIMARY KEY, value BLOB);
@@ -175,7 +177,7 @@ actor CalendarDatabase {
     }
 
     func repeatedUIDs() throws -> [String] {
-        try db.rows("SELECT uid FROM files GROUP BY calendar, uid HAVING count(*)>1") { $0.text(0) }
+        try db.rows("SELECT DISTINCT uid FROM files GROUP BY calendar, uid HAVING count(*)>1") { $0.text(0) }
     }
 
     func changes() throws -> [CalendarChange] {

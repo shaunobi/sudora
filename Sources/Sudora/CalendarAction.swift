@@ -4,7 +4,7 @@ import SwiftUI
 enum CalendarAction: CaseIterable {
     case next, previous, forward, back, today, goTo, day, week, month, agenda
     case new, edit, delete, accept, maybe, decline, link, write
-    case save, undo, updates, search, calendars, refresh, cleanUp, commands, close
+    case save, undo, updates, search, calendars, refresh, cleanUp, ignoreCopies, commands, close
 
     enum Group: String, CaseIterable { case go = "Go", event = "Event", calendar = "Calendar" }
 
@@ -35,6 +35,7 @@ enum CalendarAction: CaseIterable {
         case .calendars: (.calendar, "Show or hide calendars…", [MailKey("L")])
         case .refresh: (.calendar, "Check for changes", [MailKey("R", command: true)])
         case .cleanUp: (.calendar, "Clean up duplicate copies…", [])
+        case .ignoreCopies: (.event, "Ignore the event’s other copies", [])
         case .commands: (.calendar, "Find commands and shortcuts", [MailKey("K", command: true), MailKey("?")])
         case .close: (.calendar, "Close event or search", [MailKey("Esc")])
         }

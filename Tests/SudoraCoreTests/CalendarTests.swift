@@ -190,6 +190,37 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(Meeting.merge(base: base, mine: mine, theirs: theirs).clash)
     }
 
+    func testCopiesAreComparedByDate() {
+        let weekly = Meeting(event(rule: "FREQ=WEEKLY;COUNT=3"), own: Self.own)
+        func compared(_ newest: Meeting, _ others: Meeting...) -> [Occurrence] {
+            newest.occurrences(in: year, calendar: place, comparedWith: others.map { OtherCopy(meeting: $0, settled: []) }).sorted { $0.start < $1.start }
+        }
+        XCTAssertEqual(compared(weekly, weekly), all(weekly))
+        var renamed = weekly
+        var edited = all(weekly)[1].event
+        edited.place = "Room 4"
+        _ = renamed.save(edited, from: all(weekly)[1], scope: .one, own: Self.own)
+        XCTAssertEqual(renamed.dates, weekly.dates, "Only dates and times count.")
+
+        var moved = weekly
+        edited = all(weekly)[1].event
+        edited.start.date += 3600
+        edited.end.date += 3600
+        _ = moved.save(edited, from: all(weekly)[1], scope: .one, own: Self.own)
+        let times = compared(moved, weekly)
+        XCTAssertEqual(times.count, 3)
+        XCTAssertEqual(times.map { $0.disagreement?.times.map(\.start) }, [nil, [all(weekly)[1].start], nil])
+
+        var shorter = weekly
+        _ = shorter.delete(all(weekly)[2], scope: .following, own: Self.own)
+        XCTAssertEqual(compared(shorter, weekly).map { $0.disagreement?.inNewest }, [nil, nil, false])
+        XCTAssertEqual(compared(weekly, shorter).map { $0.disagreement?.inNewest }, [nil, nil, true])
+
+        var part = moved
+        part.events = moved.events.filter { moved.key($0) != nil }
+        XCTAssertEqual(compared(moved, part).map(\.disagreement), [nil, nil, nil], "A copy holding one date says nothing about the others.")
+    }
+
     #if CHANGES
     private func account(_ server: PracticeServer) async throws -> (CalendarAccount, CalendarServer, CalendarAccount.MailSender, URL) {
         let connection = CalendarServer(user: "robin", password: server.password)
@@ -266,7 +297,8 @@ final class CalendarTests: XCTestCase {
         let shown = try await account.occurrences(in: ahead)
         XCTAssertEqual(shown.map(\.copies), [3, 3])
         let count = try await account.cleanUp()
-        XCTAssertEqual(count, 2)
+        XCTAssertEqual(count.extra, 2)
+        XCTAssertEqual(count.unclear, 0)
         var state = try await server.state()
         XCTAssertEqual(state.events.count, 3, "Cleaning up waits to be saved.")
         let review = try await account.review()
@@ -275,6 +307,75 @@ final class CalendarTests: XCTestCase {
         state = try await server.state()
         XCTAssertEqual(state.events.count, 1)
         XCTAssertTrue(state.sent.isEmpty)
+    }
+
+    func testCopiesThatDisagreeAreShownAndKept() async throws {
+        let server = try PracticeServer("--work")
+        let (account, connection, sender, home) = try await account(server)
+        let whole = Meeting(soon(rule: "FREQ=WEEKLY;COUNT=4"), own: Self.own)
+        let dates = whole.occurrences(in: ahead, calendar: home).sorted { $0.start < $1.start }, third = dates[2]
+        var newest = whole
+        XCTAssertTrue(newest.delete(third, scope: .one, own: Self.own, now: .now.addingTimeInterval(60)))
+        let files = ["a.ics", "b.ics", "c.ics"].map { home.appendingPathComponent($0) }
+        for (file, meeting) in zip(files, [whole, newest, whole]) { try await connection.put(meeting.text, at: file, tag: nil) }
+        _ = try await account.refresh()
+
+        var shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.start), dates.map(\.start), "A date is never hidden because one copy lacks it.")
+        XCTAssertEqual(shown.map(\.disagreement), [nil, nil, Disagreement(copies: 3, without: 1, inNewest: false), nil])
+        var found = try await account.cleanUp()
+        XCTAssertEqual([found.extra, found.unclear], [0, 1])
+        var changes = try await account.changes()
+        XCTAssertTrue(changes.isEmpty)
+
+        try await account.ignoreOtherCopies(of: shown[2])
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.count, 3)
+        found = try await account.cleanUp()
+        XCTAssertEqual([found.extra, found.unclear], [2, 0])
+        try await account.undo()
+        try await account.undo()
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.count, 4)
+
+        try await account.delete(shown[2], scope: .one)
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.count, 3)
+        changes = try await account.changes()
+        try await account.discard(changes[0].uid)
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.count, 4, "Discarding a change brings the question back.")
+
+        try await account.delete(shown[1], scope: .one)
+        let outcome = try await account.apply(account.review(), sender: sender)
+        XCTAssertEqual(outcome.problems, [])
+        _ = try await account.refresh()
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.start), [dates[0], third, dates[3]].map(\.start).sorted(), "A date deleted here doesn’t come back from an older copy.")
+        let state = try await server.state()
+        XCTAssertEqual(state.events.count, 3)
+    }
+
+    func testAddressCaseAndCalendarNeverMakeAnotherCopy() async throws {
+        let server = try PracticeServer("--work")
+        let (account, connection, sender, home) = try await account(server)
+        _ = try await account.refresh()
+        let work = try await account.calendars().first { $0.name == "Work" }!.url
+        let invited = Meeting(soon([Address(name: "Robin Davis", email: "Robin@Studio.Example")]), own: Self.elena)
+        try await connection.put(invited.text, at: work.appendingPathComponent("x.ics"), tag: nil)
+        _ = try await account.refresh()
+        let updates = try await account.updates()
+        XCTAssertEqual(updates.map(\.kind), [.invitation])
+        try await account.apply(updates[0], answer: .accepted)
+        _ = try await account.apply(account.review(), sender: sender)
+        let invitation = try XCTUnwrap(Invitation(invited.text))
+        try await connection.save(invitation, answer: .accept, own: Self.own.email, in: home)
+        let state = try await server.state()
+        XCTAssertEqual(state.events.count, 1)
+        XCTAssertTrue(try XCTUnwrap(state.events.keys.first).contains("/work/"))
+        _ = try await account.refresh()
+        let shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map { $0.event.guests.filter { $0.id == Self.own.email }.map(\.status) }, [[.accepted]])
     }
 
     func testChangesMadeElsewhereAreKept() async throws {

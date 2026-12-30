@@ -18,8 +18,11 @@ struct EventLabel: View {
     private var mine: Guest.Status? { event.isOrganized(by: calendar.me) ? nil : event.guest(calendar.me)?.status }
     private var off: Bool { event.cancelled || mine == .declined }
 
+    private var doubtful: Bool { one.disagreement?.inNewest == false }
+
     private var symbol: String? {
         if one.queued { return "clock.badge.checkmark" }
+        if one.disagreement != nil { return "exclamationmark.triangle.fill" }
         if event.cancelled { return "xmark.circle" }
         switch mine {
         case .waiting: return "questionmark.circle"
@@ -47,12 +50,12 @@ struct EventLabel: View {
         .foregroundStyle(Color.ink.opacity(off ? 0.5 : 1))
         .padding(.vertical, 2).padding(.leading, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: tall ? .topLeading : .leading)
-        .background(mine == .waiting || off ? Color.white : selected ? color.opacity(0.42) : color.opacity(0.17), in: .rect(cornerRadius: 5))
+        .background(mine == .waiting || off || doubtful ? Color.white : selected ? color.opacity(0.42) : color.opacity(0.17), in: .rect(cornerRadius: 5))
         .background(.white, in: .rect(cornerRadius: 5))
         .overlay {
             RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(selected ? Color.deepTurquoise : color.opacity(mine == .waiting ? 0.8 : 0.25),
-                              style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: mine == .waiting && !selected ? [4, 3] : []))
+                .strokeBorder(selected ? Color.deepTurquoise : color.opacity(mine == .waiting || doubtful ? 0.8 : 0.25),
+                              style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: (mine == .waiting || doubtful) && !selected ? [4, 3] : []))
         }
         .clipShape(.rect(cornerRadius: 5))
         .contentShape(.rect)
@@ -66,7 +69,7 @@ struct EventLabel: View {
     private var tip: String {
         let time = event.start.allDay ? "All day" : (one.start..<max(one.end, one.start)).formatted(date: .omitted, time: .shortened)
         let state = one.queued ? "Waiting to be saved" : event.cancelled ? "Cancelled" : mine == .waiting ? "Not answered" : mine == .tentative ? "Maybe" : mine == .declined ? "Declined" : ""
-        return [event.title.isEmpty ? "(No title)" : event.title, time, event.place, state].filter { !$0.isEmpty }.joined(separator: "\n")
+        return [event.title.isEmpty ? "(No title)" : event.title, time, event.place, state, one.disagreement == nil ? "" : "Copies disagree"].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 
