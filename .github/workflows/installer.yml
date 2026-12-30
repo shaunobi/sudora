@@ -33,6 +33,7 @@ jobs:
           NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           umask 077
@@ -50,11 +51,13 @@ jobs:
           scripts/installer.sh release
           version=$(plutil -extract CFBundleVersion raw .build/installer/Sudora.app/Contents/Info.plist)
           gh release create $version .build/Sudora.dmg --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --title "Sudora $version" --generate-notes
-          scripts/cask.sh > cask.rb
-          git fetch -q https://github.com/$GITHUB_REPOSITORY main
-          git checkout -q FETCH_HEAD
-          mkdir -p Casks
-          mv cask.rb Casks/sudora.rb
-          git add Casks
-          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Release Sudora $version"
-          git push -q https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY HEAD:main
+          print -r -- $TAP_DEPLOY_KEY > $RUNNER_TEMP/tap
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > $RUNNER_TEMP/hosts
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git clone -q --depth 1 git@github.com:shaunobi/homebrew-tap.git $RUNNER_TEMP/homebrew-tap
+          mkdir -p $RUNNER_TEMP/homebrew-tap/Casks
+          scripts/cask.sh > $RUNNER_TEMP/homebrew-tap/Casks/sudora.rb
+          cd $RUNNER_TEMP/homebrew-tap
+          git add Casks/sudora.rb
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "sudora $version [skip ci]"
+          git push -q origin HEAD:main

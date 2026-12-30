@@ -16,7 +16,7 @@ enum Homebrew {
         FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
         guard let output = try? FileHandle(forWritingTo: log) else { return }
         defer { try? output.close() }
-        for arguments in [["update"], ["upgrade", "--cask", "shaunobi/sudora/sudora"]] {
+        for arguments in [["update"], ["upgrade", "--cask", "shaunobi/tap/sudora"]] {
             guard await run(arguments, output) else { return }
         }
     }

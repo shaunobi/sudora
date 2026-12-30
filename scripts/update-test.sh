@@ -17,8 +17,9 @@ publish() {
 git init -q -b main $tap
 mkdir $tap/Casks
 publish first
-brew tap shaunobi/sudora $tap
-brew install --cask shaunobi/sudora/sudora
+brew tap shaunobi/tap $tap
+brew style shaunobi/tap/sudora
+brew install --cask shaunobi/tap/sudora
 old=$(version $app)
 publish second
 new=$(version .build/installer/Sudora.app)
