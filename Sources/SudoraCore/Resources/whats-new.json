@@ -4,7 +4,7 @@
     "notes": [
       {
         "title": "Google Calendar",
-        "text": "Connect a Google calendar beside your others: open the calendar with ⌘2, press ⌘K and choose “Connect a calendar account…”. Until Google approves Sudora, only accounts on its tester list can sign in."
+        "text": "Connect a Google calendar beside your others: open the calendar with ⌘2, press ⌘K and choose “Connect a calendar account…”. Google hasn’t reviewed Sudora yet, so it may show a warning when you sign in."
       },
       {
         "title": "Nothing in Unread is jumped over",

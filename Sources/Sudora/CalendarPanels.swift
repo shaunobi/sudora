@@ -191,7 +191,7 @@ struct ConnectCalendar: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Connect a calendar account").font(.title2.bold())
             Button { run { try await calendar.connectGoogle() } } label: { Text("Sign in with Google").frame(maxWidth: .infinity) }.controlSize(.large)
-            Text("Until Google approves Sudora, only accounts on its tester list can sign in, and Google asks them to sign in again every 7 days.")
+            Text("Google hasn’t reviewed Sudora yet, so it may show a warning first. Choose Advanced, then continue to Sudora. [Privacy policy](https://sudora.app/privacy)")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Or connect ownCloud, Nextcloud or another CalDAV server:")
             Form {
@@ -229,7 +229,7 @@ struct ConnectCalendar: View {
         (working, problem) = (true, nil)
         Task {
             do { try await work() } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-                problem = "Google sign-in was closed. If Google said access is blocked, that account isn’t on Sudora’s tester list yet."
+                problem = "Google sign-in was closed. If Google blocked access, Sudora may have reached the 100 people Google allows before its review."
             } catch { problem = error.localizedDescription }
             working = false
         }
