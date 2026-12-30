@@ -307,6 +307,7 @@ struct MailKeys: NSViewRepresentable {
                   NSApp.modalWindow == nil else { return false }
             if let editor = window.firstResponder as? NSTextView,
                editor.isEditable || editor.hasMarkedText() { return false }
+            if (window.firstResponder as? DesignedMail.Page)?.editable == true { return false }
             if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return false }
             guard let key = MailKey(event: event),
                   let action = MailAction.matching(key) else { return false }

@@ -50,7 +50,7 @@ The mail server tells Sudora about new inbox mail right away if it supports IMAP
 
 Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
 
-Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply, and “Leave out” sends without it. Every message also carries a plain text version. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
+Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. Every message also carries a plain text version. ⌘↩ puts a message in line to send, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
 
 | Keys | Action |
 | --- | --- |

@@ -84,25 +84,91 @@ import SwiftUI
 
 @MainActor
 final class WritingController: ObservableObject {
-    enum Mark { case bold, italic, underline, strike }
+    enum Mark: String { case bold, italic, underline, strike }
 
     fileprivate(set) weak var view: WritingText?
-    @Published fileprivate(set) var marks: Set<Mark> = []
-    @Published fileprivate(set) var list: Writing.List?
+    weak var page: DesignedMail.Page?
+    @Published private(set) var marks: Set<Mark> = []
+    @Published private(set) var list: Writing.List?
     @Published var link: String?
+    private var linksQuote = false
 
-    func toggle(_ mark: Mark) { view?.toggle(mark) }
-    func toggle(_ list: Writing.List) { view?.toggle(list) }
+    private var inQuote: Bool { page.map { $0.window?.firstResponder === $0 } ?? false }
 
-    func editLink() { link = view?.currentLink() ?? "" }
+    func show(_ marks: Set<Mark>, _ list: Writing.List?) {
+        if self.marks != marks { self.marks = marks }
+        if self.list != list { self.list = list }
+    }
+
+    func toggle(_ mark: Mark) {
+        if inQuote { page?.run("document.execCommand('\(mark == .strike ? "strikeThrough" : mark.rawValue)')") } else { view?.toggle(mark) }
+    }
+
+    func toggle(_ list: Writing.List) {
+        if inQuote { page?.run("document.execCommand('\(list == .bullet ? "insertUnorderedList" : "insertOrderedList")')") } else { view?.toggle(list) }
+    }
+
+    func editLink() {
+        linksQuote = inQuote
+        link = linksQuote ? "" : view?.currentLink() ?? ""
+    }
 
     func finishLink(_ typed: String?) {
         link = nil
-        if let typed { view?.setLink(typed.isEmpty ? nil : Writing.link(typed)) }
-        focus()
+        let url = typed.flatMap(Writing.link)
+        if linksQuote, let page {
+            page.window?.makeFirstResponder(page)
+            guard typed != nil else { return }
+            Task {
+                _ = try? await page.callAsyncJavaScript("""
+                    if (!url) document.execCommand('unlink');
+                    else if (getSelection().isCollapsed) document.execCommand('insertHTML', false, Object.assign(document.createElement('a'), {href: url, textContent: url}).outerHTML);
+                    else document.execCommand('createLink', false, url);
+                    """, arguments: ["url": url ?? ""], in: nil, contentWorld: .defaultClient)
+            }
+        } else {
+            if typed != nil { view?.setLink(url) }
+            focus()
+        }
     }
 
     func focus() { if let view { view.window?.makeFirstResponder(view) } }
+
+    func enterQuote() -> Bool {
+        guard let page, let window = page.window, window.makeFirstResponder(page) else { return false }
+        page.run("enter()")
+        return true
+    }
+
+    func leaveQuote() {
+        guard let view else { return }
+        focus()
+        view.setSelectedRange(NSRange(location: view.textStorage!.length, length: 0))
+        view.scrollRangeToVisible(view.selectedRange())
+    }
+
+    func unsavedQuote() async -> String? {
+        guard let page else { return nil }
+        return try? await page.callAsyncJavaScript("return window.pending ? pending() : null", in: nil, contentWorld: .defaultClient) as? String
+    }
+
+    func perform(_ event: NSEvent) -> Bool {
+        guard let key = MailKey(event: event), key.command, !key.option else { return false }
+        let undo = inQuote ? page?.undoManager : view?.undoManager
+        switch (key.key, key.shift) {
+        case ("B", false): toggle(.bold)
+        case ("I", false): toggle(.italic)
+        case ("U", false): toggle(.underline)
+        case ("X", true): toggle(.strike)
+        case ("7", true), ("&", true): toggle(.number)
+        case ("8", true), ("*", true): toggle(.bullet)
+        case ("K", false): editLink()
+        case ("Z", false): undo?.undo()
+        case ("Z", true): undo?.redo()
+        default: return false
+        }
+        return true
+    }
 }
 
 struct WritingEditor: NSViewRepresentable {
@@ -201,7 +267,8 @@ final class WritingText: NSTextView {
     }
 
     private func keepFocus() {
-        guard claimsFocus, let window, window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return }
+        guard claimsFocus, let window, window.attachedSheet == nil, !(window.firstResponder is NSTextView),
+              (window.firstResponder as? DesignedMail.Page)?.editable != true else { return }
         if window.firstResponder !== window, let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) { return }
         window.makeFirstResponder(self)
     }
@@ -234,10 +301,19 @@ final class WritingText: NSTextView {
     }
 
     override func scrollRangeToVisible(_ range: NSRange) {
-        guard let window else { return }
-        let caret = firstRect(forCharacterRange: range, actualRange: nil)
-        guard caret.height > 0, caret.minY.isFinite else { return }
-        scrollToVisible(convert(window.convertFromScreen(caret), from: nil).insetBy(dx: 0, dy: -12))
+        guard let caret = line(at: range.upperBound) else { return }
+        scrollToVisible(caret.insetBy(dx: 0, dy: -12))
+    }
+
+    private func line(at place: Int) -> NSRect? {
+        guard let layout = textLayoutManager, let start = layout.location(layout.documentRange.location, offsetBy: place) else { return nil }
+        layout.ensureLayout(for: layout.documentRange)
+        var found: NSRect?
+        layout.enumerateTextSegments(in: NSTextRange(location: start), type: .standard, options: .upstreamAffinity) { _, frame, _, _ in
+            found = frame.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+            return false
+        }
+        return found
     }
 
     private var paragraphs: NSRange { (string as NSString).paragraphRange(for: selectedRange()) }
@@ -257,9 +333,7 @@ final class WritingText: NSTextView {
         if attributes[.strikethroughStyle] as? Int ?? 0 != 0 { marks.insert(.strike) }
         let list = lists(at: paragraphs.location).last
         DispatchQueue.main.async { [weak controller] in
-            guard let controller else { return }
-            if controller.marks != marks { controller.marks = marks }
-            if controller.list != list { controller.list = list }
+            controller?.show(marks, list)
         }
     }
 
@@ -412,20 +486,20 @@ final class WritingText: NSTextView {
         }
     }
 
+    override func moveDown(_ sender: Any?) {
+        let before = selectedRange()
+        super.moveDown(sender)
+        let after = selectedRange()
+        if before.length == 0, before == after || after.location == textStorage!.length && line(at: before.location)?.minY == line(at: after.location)?.minY { _ = controller?.enterQuote() }
+    }
+
+    override func moveRight(_ sender: Any?) {
+        if selectedRange() == NSRange(location: textStorage!.length, length: 0), controller?.enterQuote() == true { return }
+        super.moveRight(sender)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, let key = MailKey(event: event), key.command, !key.option else { return super.performKeyEquivalent(with: event) }
-        switch (key.key, key.shift) {
-        case ("B", false): toggle(.bold)
-        case ("I", false): toggle(.italic)
-        case ("U", false): toggle(.underline)
-        case ("X", true): toggle(.strike)
-        case ("7", true), ("&", true): toggle(.number)
-        case ("8", true), ("*", true): toggle(.bullet)
-        case ("K", false): controller?.editLink()
-        case ("Z", false): undoManager?.undo()
-        case ("Z", true): undoManager?.redo()
-        default: return super.performKeyEquivalent(with: event)
-        }
-        return true
+        if window?.firstResponder === self, controller?.perform(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
     }
 }

@@ -67,7 +67,8 @@ struct ComposePane: View {
                                     .help("Send without the original message")
                             }
                             QuotedMail(quote: quote, images: mail.imagesAllowed.contains(draft.replyingTo ?? ""),
-                                       inline: mail.inline[draft.key(own: mail.own.email)] ?? [:]).equatable()
+                                       inline: mail.inline[draft.key(own: mail.own.email)] ?? [:], controller: writing) { draft.quote?.edit($0) }
+                                .equatable()
                         }
                     }
                     .padding(16)
@@ -199,28 +200,43 @@ struct ComposePane: View {
 
     private func escape() {
         if writing.link != nil { writing.finishLink(nil) }
-        else if suggestions.isEmpty { mail.closeEditor() } else { suggestions = [] }
+        else if !suggestions.isEmpty { suggestions = [] } else {
+            Task {
+                await finishQuote()
+                mail.typed(draft)
+                mail.closeEditor()
+            }
+        }
     }
 
     private func queue() {
-        Task { problems = await mail.queue(draft) }
+        Task {
+            await finishQuote()
+            problems = await mail.queue(draft)
+        }
+    }
+
+    private func finishQuote() async {
+        if let page = await writing.unsavedQuote() { draft.quote?.edit(page) }
     }
 }
 
-private struct QuotedMail: View, Equatable {
+private struct QuotedMail: View, @MainActor Equatable {
     let quote: Quote
     let images: Bool
     let inline: [String: String]
+    let controller: WritingController
+    let edited: (String) -> Void
+    @State private var height: CGFloat = 60
+
+    static func == (a: Self, b: Self) -> Bool { a.images == b.images && a.inline == b.inline }
 
     var body: some View {
-        MailBody(id: "quote", content: content, images: images, inline: inline) { _ in } pictured: { _ in } mailto: { _ in }
+        DesignedMail(page: HTMLText.page(quote.original, images: images, inline: inline, editable: true), images: images,
+                     controller: controller, edited: edited, mailto: { _ in }, pictured: { _ in }) { height = $0 }
+            .frame(height: height)
             .padding(.leading, 12)
             .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 2) }
-    }
-
-    private var content: MessageContent {
-        var content = MessageContent()
-        (content.text, content.html) = (quote.text, quote.html)
-        return content
+            .accessibilityLabel("Original message")
     }
 }

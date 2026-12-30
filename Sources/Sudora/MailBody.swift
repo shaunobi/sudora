@@ -51,15 +51,27 @@ struct MailBody: View {
     }
 }
 
-private struct DesignedMail: NSViewRepresentable {
+struct DesignedMail: NSViewRepresentable {
     let page: String
     let images: Bool
+    var controller: WritingController?
+    var edited: ((String) -> Void)?
     let mailto: (URL) -> Void
     let pictured: (CGImage) -> Void
     let measured: (CGFloat) -> Void
 
     final class Page: WKWebView {
+        weak var controller: WritingController?
         var resized: (() -> Void)?
+        var editable: Bool { controller != nil }
+
+        func run(_ script: String) { evaluateJavaScript(script, in: nil, in: .defaultClient) }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if editable, window?.firstResponder === self, controller?.perform(event) == true { return true }
+            return super.performKeyEquivalent(with: event)
+        }
+
         override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
         override func setFrameSize(_ size: NSSize) {
             let changed = abs(size.width - frame.width) > 0.5
@@ -68,7 +80,7 @@ private struct DesignedMail: NSViewRepresentable {
         }
     }
 
-    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var parent: DesignedMail
         var loaded: String?
         private var finished = false
@@ -78,6 +90,7 @@ private struct DesignedMail: NSViewRepresentable {
         func load(_ view: WKWebView) {
             guard loaded != parent.page else { return }
             loaded = parent.page
+            (view as? Page)?.controller = parent.controller
             finished = false
             let page = parent.page
             let rules = parent.images ? #"[{"trigger":{"url-filter":".*","resource-type":["document","style-sheet","script","font","raw","svg-document","media","popup"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
@@ -104,7 +117,69 @@ private struct DesignedMail: NSViewRepresentable {
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
             finished = true
             measure(view)
+            if parent.controller != nil { (view as? Page)?.run(Self.editing) }
         }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let view = message.webView as? Page, let body = message.body as? [String: Any] else { return }
+            switch body["kind"] as? String {
+            case "resized": measure(view)
+            case "edited": if let html = body["html"] as? String { parent.edited?(html) }
+            case "left": parent.controller?.leaveQuote()
+            case "moved":
+                guard view.window?.firstResponder === view else { return }
+                let marks = Set((body["marks"] as? [String] ?? []).compactMap(WritingController.Mark.init))
+                parent.controller?.show(marks, (body["list"] as? String).flatMap(Writing.List.init))
+                if let y = body["y"] as? Double, let height = body["height"] as? Double {
+                    view.scrollToVisible(NSRect(x: 0, y: y - 12, width: 1, height: height + 24))
+                }
+            default: break
+            }
+        }
+
+        private static let editing = """
+        (() => {
+          const post = message => webkit.messageHandlers.editor.postMessage(message);
+          const place = () => {
+            const s = getSelection();
+            if (!s.rangeCount) return null;
+            const r = s.getRangeAt(0), box = r.getClientRects()[0];
+            if (box) return box;
+            const n = r.startContainer, e = n.nodeType == 1 ? n.childNodes[r.startOffset] || n : n;
+            return (e.nodeType == 1 ? e : e.parentElement).getBoundingClientRect();
+          };
+          const html = () => {
+            const copy = document.body.cloneNode(true);
+            copy.querySelectorAll('img').forEach(i => {
+              const s = i.getAttribute('src') || '', at = s.indexOf('#cid:');
+              if (at > 0) i.setAttribute('src', s.slice(at + 1));
+            });
+            return copy.innerHTML;
+          };
+          let waiting = 0;
+          window.pending = () => { if (!waiting) return null; clearTimeout(waiting); waiting = 0; return html(); };
+          window.enter = () => { document.body.focus(); getSelection().setPosition(document.body, 0); getSelection().modify('move', 'backward', 'lineboundary'); };
+          document.addEventListener('input', () => {
+            post({kind: 'resized'});
+            if (!waiting) waiting = setTimeout(() => post({kind: 'edited', html: pending()}), 200);
+          });
+          document.addEventListener('selectionchange', () => {
+            const box = place(), on = c => document.queryCommandState(c);
+            if (box) post({kind: 'moved', y: box.top, height: Math.min(box.height, 40),
+              marks: [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline'], ['strike', 'strikeThrough']].filter(m => on(m[1])).map(m => m[0]),
+              list: on('insertUnorderedList') ? 'bullet' : on('insertOrderedList') ? 'number' : ''});
+          });
+          document.addEventListener('keydown', e => {
+            const s = getSelection();
+            if (!['ArrowUp', 'ArrowLeft'].includes(e.key) || e.shiftKey || e.metaKey || e.altKey || e.ctrlKey || !s.isCollapsed) return;
+            const top = place()?.top, node = s.anchorNode, offset = s.anchorOffset;
+            setTimeout(() => {
+              const now = getSelection();
+              if (e.key == 'ArrowUp' ? Math.abs((place()?.top ?? top) - top) < 2 : now.anchorNode === node && now.anchorOffset === offset) post({kind: 'left'});
+            });
+          });
+        })()
+        """
 
         func measure(_ view: WKWebView) {
             guard finished else { return }
@@ -123,6 +198,7 @@ private struct DesignedMail: NSViewRepresentable {
         }
 
         private func draw(_ view: WKWebView, _ height: CGFloat) {
+            guard parent.controller == nil else { return }
             drawing?.cancel()
             drawing = Task {
                 try? await Task.sleep(for: .milliseconds(200))
@@ -144,7 +220,10 @@ private struct DesignedMail: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.preferences.isFraudulentWebsiteWarningEnabled = false
+        if controller != nil { configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "editor") }
         let view = Page(frame: .zero, configuration: configuration)
+        view.controller = controller
+        controller?.page = view
         view.navigationDelegate = context.coordinator
         view.resized = { [weak view, weak coordinator = context.coordinator] in
             if let view, coordinator?.loaded != nil { coordinator?.measure(view) }

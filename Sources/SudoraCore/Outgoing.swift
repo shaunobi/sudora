@@ -38,7 +38,7 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var isBlank: Bool {
-        guard files.isEmpty, Outgoing.written(body).isEmpty else { return false }
+        guard files.isEmpty, quote?.edited != true, Outgoing.written(body).isEmpty else { return false }
         return replyingTo != nil || Outgoing.bare(subject).isEmpty && recipients.isEmpty
             || subject.hasPrefix("Fwd: ") && recipients.isEmpty
     }
@@ -135,7 +135,7 @@ public enum Outgoing {
         if total > 20_000_000 { review.warnings.append("The attachments are large, so some mail servers may reject them.") }
         if draft.subject.trimmingCharacters(in: .whitespaces).isEmpty { review.warnings.append("There is no subject.") }
         let text = written(draft.body)
-        if text.isEmpty && draft.files.isEmpty { review.warnings.append("You haven’t written anything.") }
+        if text.isEmpty && draft.files.isEmpty && draft.quote?.edited != true { review.warnings.append("You haven’t written anything.") }
         if draft.files.isEmpty, text.contains(/(?i)\b(attached|attachment|attaching|enclosed)\b/) {
             review.warnings.append("You mention an attachment, but nothing is attached.")
         }

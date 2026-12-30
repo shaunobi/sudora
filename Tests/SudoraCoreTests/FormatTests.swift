@@ -202,4 +202,15 @@ final class FormatTests: XCTestCase {
         let second = invitation.stored(own: "a@b.example", answer: .decline, existing: first)
         XCTAssertEqual(second.components(separatedBy: "BEGIN:VEVENT").count, 3)
     }
+
+    func testEditedOriginalKeepsPicturesAndCountsAsWriting() {
+        var quote = Quote(intro: "Dee wrote:", text: "Plan", html: "<h1>Plan</h1><img src=\"cid:logo@x\"><img src=\"https://a.example/p.png\">", forwarded: false)
+        let page = HTMLText.page(quote.original, images: false, inline: ["logo@x": "data:image/png;base64,AAAA"], editable: true)
+        XCTAssertTrue(page.contains("data:image/png;base64,AAAA#cid:logo@x"))
+        XCTAssertTrue(page.contains("https://a.example/p.png"))
+        quote.edit("<h1>Plan</h1><p>Agreed</p><img src=\"data:image/png;base64,AAAA#cid:logo@x\">")
+        XCTAssertEqual(quote.html, "<h1>Plan</h1><p>Agreed</p><img src=\"cid:logo@x\">")
+        XCTAssertTrue(quote.text.contains("Agreed"))
+        XCTAssertEqual(quote.edited, true)
+    }
 }

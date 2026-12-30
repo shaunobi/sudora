@@ -52,10 +52,10 @@ public enum HTMLText {
         escaped.replacing(/https?:\/\/[^\s<>"]+[^\s<>".,;:!?)]/) { "<a href=\"\($0.0)\">\($0.0)</a>" }
     }
 
-    public static func page(_ html: String, images: Bool, inline: [String: String] = [:]) -> String {
+    public static func page(_ html: String, images: Bool, inline: [String: String] = [:], editable: Bool = false) -> String {
         var body = safe(html)
         for (id, data) in inline {
-            body = body.replacingOccurrences(of: "cid:" + id, with: data)
+            body = body.replacingOccurrences(of: "cid:" + id, with: editable ? data + "#cid:" + id : data)
         }
         let sources = images ? "data: https: http:" : "data:"
         return """
@@ -64,7 +64,8 @@ public enum HTMLText {
         <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width">
         <style>html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;height:auto!important}
         body{font:16px/1.45 -apple-system,sans-serif;overflow-wrap:break-word;overflow-y:hidden}img{max-width:100%}
-        blockquote{margin:0 0 0 8px;padding-left:12px;border-left:2px solid #c9ced6}</style></head><body>\(body)</body></html>
+        blockquote{margin:0 0 0 8px;padding-left:12px;border-left:2px solid #c9ced6}
+        body[contenteditable]{outline:none;caret-color:#00736c}</style></head><body\(editable ? " contenteditable=\"true\"" : "")>\(body)</body></html>
         """
     }
 

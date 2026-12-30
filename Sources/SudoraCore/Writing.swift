@@ -121,6 +121,15 @@ public struct Quote: Codable, Hashable, Sendable {
     public var html: String?
     public var forwarded = false
     public var pictures: [Picture] = []
+    public var edited: Bool?
+
+    public var original: String { html.map(HTMLText.fragment) ?? Outgoing.html(text) }
+
+    public mutating func edit(_ page: String) {
+        html = page.replacing(/data:[^"'#)\s]*#cid:/, with: "cid:")
+        text = HTMLText.plain(html!)
+        edited = true
+    }
 
     var plain: String {
         if forwarded { return intro + "\n\n" + text }
@@ -129,7 +138,6 @@ public struct Quote: Codable, Hashable, Sendable {
     }
 
     var page: String {
-        let original = html.map(HTMLText.fragment) ?? Outgoing.html(text)
         let head = "<br><div style=\"\(Draft.font)\">" + HTMLText.escape(intro).replacingOccurrences(of: "\n", with: "<br>\n") + "</div>"
         return head + (forwarded ? "<br><div>\(original)</div>" : "<blockquote type=\"cite\" style=\"\(Outgoing.quoted)\">\(original)</blockquote>")
     }
