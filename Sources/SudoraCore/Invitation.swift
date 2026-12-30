@@ -99,7 +99,7 @@ public struct Invitation: Equatable, Sendable {
         return email.contains("@") ? Address(name: name, email: email) : nil
     }
 
-    private static func unescape(_ text: String) -> String {
+    static func unescape(_ text: String) -> String {
         text.replacing(/\\([nN,;\\])/) { $0.1.lowercased() == "n" ? "\n" : String($0.1) }
     }
 
@@ -123,7 +123,7 @@ public struct Invitation: Equatable, Sendable {
         return formatter.date(from: text)
     }
 
-    private static let windows = [
+    static let windows = [
         "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
         "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
         "Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage",
@@ -186,7 +186,7 @@ public struct Invitation: Equatable, Sendable {
                           + ["BEGIN:VEVENT"] + event + ["DTSTAMP:" + stamp, Self.mine(own, answer), "END:VEVENT", "END:VCALENDAR"])
     }
 
-    private static func write(_ lines: [String]) -> String {
+    static func write(_ lines: [String]) -> String {
         lines.map { line in
             var result = ""
             var width = 0

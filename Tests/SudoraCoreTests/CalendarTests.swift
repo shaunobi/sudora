@@ -1,0 +1,366 @@
+import Foundation
+import XCTest
+@testable import SudoraCore
+
+final class CalendarTests: XCTestCase {
+    static let own = Address(name: "Robin Davis", email: "robin@studio.example")
+    static let elena = Address(name: "Elena Park", email: "elena@atlas.example")
+    static let bo = Address(name: "Bo", email: "bo@b.example")
+    private let place = URL(string: "http://127.0.0.1/personal/")!
+    private let west = TimeZone(identifier: "America/Los_Angeles")!
+    private let early = Date(timeIntervalSince1970: 1_700_000_000)
+    private var year: Range<Date> { time("20260101T000000").date..<time("20270101T000000").date }
+
+    private func time(_ text: String) -> EventTime { EventTime(text, zone: west)! }
+
+    private func event(_ start: String = "20260302T090000", _ end: String = "20260302T093000", rule: String? = nil, guests: [Address] = []) -> CalendarEvent {
+        var event = CalendarEvent(start: time(start), end: time(end))
+        (event.title, event.rule, event.guests) = ("Plan", rule.flatMap(Repeat.init), guests.map { Guest($0) })
+        return event
+    }
+
+    private func all(_ meeting: Meeting) -> [Occurrence] { meeting.occurrences(in: year, calendar: place).sorted { $0.start < $1.start } }
+    private func starts(_ meeting: Meeting) -> [String] { all(meeting).map { $0.event.start.value() } }
+
+    func testRepeatsFollowTheClockAcrossTimeChanges() {
+        let weekly = Meeting(event(rule: "FREQ=WEEKLY;COUNT=3"), own: Self.own)
+        XCTAssertEqual(starts(weekly), ["20260302T090000", "20260309T090000", "20260316T090000"])
+        XCTAssertEqual(all(weekly).map { $0.end.timeIntervalSince($0.start) }, [1800, 1800, 1800])
+        for (rule, wanted) in [
+            ("FREQ=MONTHLY;BYDAY=1MO;COUNT=3", ["20260302", "20260406", "20260504"]),
+            ("FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20260501T000000Z", ["20260302", "20260327", "20260424"]),
+            ("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4", ["20260302", "20260304", "20260316", "20260318"]),
+            ("FREQ=DAILY;UNTIL=20260304T170000Z", ["20260302", "20260303", "20260304"]),
+            ("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=2", ["20260302", "20260331"])
+        ] { XCTAssertEqual(starts(Meeting(event(rule: rule), own: Self.own)).map { String($0.prefix(8)) }, wanted, rule) }
+        let late = Meeting(event("20260131T090000", "20260131T100000", rule: "FREQ=MONTHLY;COUNT=3"), own: Self.own)
+        XCTAssertEqual(starts(late).map { String($0.prefix(8)) }, ["20260131", "20260331", "20260531"])
+    }
+
+    func testAllDayEventsAndZonesSurviveBeingWritten() throws {
+        var trip = CalendarEvent(start: EventTime("20260310", zone: nil)!, end: EventTime("20260313", zone: nil)!)
+        (trip.title, trip.notes, trip.reminders) = ("Trip; north, \\ back", "One\nTwo", [15, 1440])
+        let text = Meeting(trip, own: Self.own).text
+        XCTAssertTrue(text.contains("DTSTART;VALUE=DATE:20260310"))
+        let back = try XCTUnwrap(Meeting(text)?.main)
+        XCTAssertEqual(back, trip)
+        let zoned = Meeting(event(), own: Self.own).text
+        XCTAssertTrue(zoned.contains("TZID:America/Los_Angeles\r\n"))
+        XCTAssertTrue(zoned.contains("RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU"))
+        let odd = zoned.replacingOccurrences(of: "America/Los_Angeles", with: "Customized Time Zone")
+        XCTAssertEqual(Meeting(odd)?.main?.start.date, time("20260302T090000").date)
+        XCTAssertEqual(Meeting(zoned.replacingOccurrences(of: "America/Los_Angeles", with: "Pacific Standard Time"))?.main?.start.date, time("20260302T090000").date)
+    }
+
+    func testChangingOneDateLeavesTheOthers() throws {
+        var meeting = Meeting(event(rule: "FREQ=WEEKLY;COUNT=4"), own: Self.own)
+        let second = all(meeting)[1]
+        var edited = second.event
+        (edited.title, edited.start, edited.end) = ("Moved", time("20260310T110000"), time("20260310T120000"))
+        XCTAssertNil(meeting.save(edited, from: second, scope: .one, own: Self.own))
+        XCTAssertEqual(starts(meeting), ["20260302T090000", "20260310T110000", "20260316T090000", "20260323T090000"])
+        XCTAssertEqual(all(meeting).map(\.event.title), ["Plan", "Moved", "Plan", "Plan"])
+        XCTAssertTrue(meeting.delete(all(meeting)[2], scope: .one, own: Self.own))
+        XCTAssertEqual(starts(meeting).count, 3)
+        XCTAssertTrue(meeting.delete(all(meeting)[1], scope: .one, own: Self.own))
+        XCTAssertEqual(starts(meeting), ["20260302T090000", "20260323T090000"])
+        XCTAssertFalse(meeting.delete(all(meeting)[0], scope: .all, own: Self.own))
+    }
+
+    func testChangingFollowingDatesSplitsTheSeries() throws {
+        var meeting = Meeting(event(rule: "FREQ=WEEKLY;COUNT=5"), own: Self.own)
+        let third = all(meeting)[2]
+        var edited = third.event
+        (edited.start, edited.end) = (time("20260317T140000"), time("20260317T150000"))
+        let split = try XCTUnwrap(meeting.save(edited, from: third, scope: .following, own: Self.own))
+        XCTAssertEqual(starts(meeting), ["20260302T090000", "20260309T090000"])
+        XCTAssertEqual(starts(split), ["20260317T140000", "20260324T140000", "20260331T140000"])
+        XCTAssertNotEqual(split.uid, meeting.uid)
+    }
+
+    func testMovingAWholeSeriesKeepsItsChangedDates() throws {
+        var meeting = Meeting(event(rule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4"), own: Self.own)
+        var special = all(meeting)[1].event
+        special.title = "Special"
+        _ = meeting.save(special, from: all(meeting)[1], scope: .one, own: Self.own)
+        XCTAssertTrue(meeting.delete(all(meeting)[3], scope: .one, own: Self.own))
+        let third = all(meeting)[2]
+        var edited = third.event
+        (edited.start, edited.end) = (time("20260317T100000"), time("20260317T103000"))
+        XCTAssertNil(meeting.save(edited, from: third, scope: .all, own: Self.own))
+        XCTAssertEqual(starts(meeting).filter { $0.hasSuffix("100000") }, ["20260303T100000", "20260317T100000"])
+        XCTAssertEqual(all(meeting).filter { $0.event.title == "Special" }.count, 1)
+        XCTAssertEqual(all(meeting).count, 3)
+    }
+
+    private func mails(_ old: Meeting?, _ new: Meeting?, own: Address = own) -> [EventMail] { Scheduling.mails(from: old, to: new, own: own, now: early) }
+
+    func testGuestsHearOnlyWhatConcernsThem() throws {
+        let first = Meeting(event(rule: "FREQ=WEEKLY;COUNT=4", guests: [Self.elena]), own: Self.own)
+        XCTAssertTrue(first.text.contains("SCHEDULE-AGENT=CLIENT"))
+        let invitation = mails(nil, first)
+        XCTAssertEqual(invitation.map(\.method), [.request])
+        XCTAssertEqual(invitation[0].recipients.map(\.email), [Self.elena.email])
+        XCTAssertFalse(invitation[0].calendar.contains("SCHEDULE-AGENT"))
+        XCTAssertTrue(invitation[0].calendar.contains("METHOD:REQUEST"))
+
+        var second = first
+        var edited = all(first)[0].event
+        edited.reminders = [10]
+        _ = second.save(edited, from: all(first)[0], scope: .all, own: Self.own)
+        XCTAssertEqual(mails(first, second), [], "A reminder is private.")
+        edited.guests.append(Guest(Self.bo))
+        _ = second.save(edited, from: all(first)[0], scope: .all, own: Self.own)
+        XCTAssertEqual(mails(first, second).flatMap(\.recipients).map(\.email), [Self.bo.email])
+
+        var third = second
+        edited.guests.removeAll { $0.id == Self.elena.email }
+        edited.title = "New plan"
+        _ = third.save(edited, from: all(second)[0], scope: .all, own: Self.own)
+        let told = mails(second, third)
+        XCTAssertEqual(told.map(\.method), [.cancel, .request])
+        XCTAssertEqual(told.map { $0.recipients.map(\.email) }, [[Self.elena.email], [Self.bo.email]])
+
+        var fourth = third
+        XCTAssertTrue(fourth.delete(all(third)[1], scope: .one, own: Self.own))
+        let one = mails(third, fourth)
+        XCTAssertEqual(one.map(\.method), [.cancel])
+        XCTAssertTrue(one[0].calendar.contains("RECURRENCE-ID;TZID=America/Los_Angeles:20260309T090000"))
+        XCTAssertEqual(mails(fourth, nil).map(\.method), [.cancel])
+        XCTAssertEqual(Scheduling.mails(from: fourth, to: nil, own: Self.own, now: .distantFuture), [], "Nobody hears about old events.")
+    }
+
+    func testAnswersGoToTheOrganizerOnce() throws {
+        let text = Meeting(event(guests: [Self.own, Self.bo]), own: Self.elena).text
+        let invitation = try XCTUnwrap(Meeting(text))
+        var answered = invitation
+        answered.answer(.accepted, own: Self.own)
+        let reply = mails(invitation, answered)
+        XCTAssertEqual(reply.map(\.method), [.reply])
+        XCTAssertEqual(reply[0].recipients.map(\.email), [Self.elena.email])
+        XCTAssertTrue(reply[0].calendar.contains("PARTSTAT=ACCEPTED"))
+        XCTAssertFalse(reply[0].calendar.contains(Self.bo.email))
+        XCTAssertEqual(mails(answered, answered), [])
+        XCTAssertEqual(mails(answered, nil).map(\.subject), ["Declined: Plan"])
+    }
+
+    func testChangesFromTwoPlacesCombine() throws {
+        let base = Meeting(event(guests: [Self.elena]), own: Self.own)
+        let one = all(base)[0]
+        var mine = base, theirs = base
+        var edited = one.event
+        edited.place = "Room 4"
+        _ = mine.save(edited, from: one, scope: .all, own: Self.own)
+        theirs.record(.accepted, of: Self.elena, at: nil)
+        let merged = Meeting.merge(base: base, mine: mine, theirs: theirs)
+        XCTAssertFalse(merged.clash)
+        XCTAssertEqual(merged.meeting.main?.place, "Room 4")
+        XCTAssertEqual(merged.meeting.main?.guest([Self.elena.email])?.status, .accepted)
+        var other = one.event
+        other.place = "Room 9"
+        _ = theirs.save(other, from: one, scope: .all, own: Self.own)
+        XCTAssertTrue(Meeting.merge(base: base, mine: mine, theirs: theirs).clash)
+    }
+
+    #if CHANGES
+    private func account(_ server: PracticeServer) async throws -> (CalendarAccount, CalendarServer, CalendarAccount.MailSender, URL) {
+        let connection = CalendarServer(user: "robin", password: server.password)
+        let calendar = try await connection.calendars(at: server.web.absoluteString)[0]
+        let account = try CalendarAccount(directory: nil)
+        try await account.connect(CalendarSettings(user: "robin", calendar: calendar.url, name: calendar.name), password: server.password, own: Self.own)
+        return (account, connection, .init(settings: server.settings, password: server.password, folders: []), calendar.url)
+    }
+
+    private func soon(_ guests: [Address] = [], rule: String? = nil) -> CalendarEvent {
+        let start = EventTime.calendar(west).date(bySettingHour: 9, minute: 0, second: 0, of: .now.addingTimeInterval(3 * 86400))!
+        var event = CalendarEvent(start: EventTime(start, zone: west), end: EventTime(start.addingTimeInterval(1800), zone: west))
+        (event.title, event.guests, event.rule) = ("Plan", guests.map { Guest($0) }, rule.flatMap(Repeat.init))
+        return event
+    }
+
+    private var ahead: Range<Date> { Date.now..<Date.now.addingTimeInterval(40 * 86400) }
+
+    func testNothingLeavesUntilSavedAndNothingIsSentTwice() async throws {
+        let server = try PracticeServer("--work")
+        let (account, _, sender, home) = try await account(server)
+        _ = try await account.refresh()
+        try await account.create(soon([Self.elena]), in: home)
+        var shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.queued), [true])
+        var state = try await server.state()
+        XCTAssertTrue(state.events.isEmpty && state.sent.isEmpty)
+
+        try await account.undo()
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertTrue(shown.isEmpty)
+        try await account.create(soon([Self.elena]), in: home)
+        let review = try await account.review()
+        XCTAssertEqual(review.flatMap(\.posts).flatMap(\.mail.recipients).map(\.email), [Self.elena.email])
+        let outcome = try await account.apply(review, sender: sender)
+        XCTAssertEqual(outcome.sent, 1)
+        XCTAssertEqual(outcome.problems, [])
+        state = try await server.state()
+        XCTAssertEqual(state.events.count, 1)
+        XCTAssertEqual(state.sent.map(\.to), [[Self.elena.email]])
+        XCTAssertTrue(state.sent[0].data.contains("method=REQUEST"))
+        XCTAssertTrue(state.log.contains("PUT F"))
+        var changes = try await account.changes()
+        XCTAssertTrue(changes.isEmpty)
+
+        let work = try await account.calendars().first { $0.name == "Work" }!.url
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.queued), [false])
+        try await account.save(shown[0].event, from: shown[0], scope: .all, in: work)
+        _ = try await account.apply(account.review(), sender: sender)
+        state = try await server.state()
+        XCTAssertEqual(state.events.keys.filter { $0.contains("/work/") }.count, 1)
+        XCTAssertEqual(state.events.count, 1)
+        XCTAssertEqual(state.sent.count, 1, "Moving between calendars concerns nobody else.")
+
+        _ = try await account.refresh()
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.count, 1)
+        try await account.delete(shown[0], scope: .all)
+        _ = try await account.apply(account.review(), sender: sender)
+        state = try await server.state()
+        XCTAssertTrue(state.events.isEmpty)
+        XCTAssertTrue(state.sent.last!.data.contains("method=CANCEL"))
+        changes = try await account.changes()
+        XCTAssertTrue(changes.isEmpty)
+    }
+
+    func testCopiesShowOnceAndCanBeCleanedUp() async throws {
+        let server = try PracticeServer("--work")
+        let (account, connection, sender, home) = try await account(server)
+        let meeting = Meeting(soon(rule: "FREQ=WEEKLY;COUNT=2"), own: Self.own)
+        for name in ["a.ics", "b.ics", "c%40x.ics"] { try await connection.put(meeting.text, at: URL(string: home.absoluteString + name)!, tag: nil) }
+        _ = try await account.refresh()
+        let shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.copies), [3, 3])
+        let count = try await account.cleanUp()
+        XCTAssertEqual(count, 2)
+        var state = try await server.state()
+        XCTAssertEqual(state.events.count, 3, "Cleaning up waits to be saved.")
+        let review = try await account.review()
+        XCTAssertTrue(review.flatMap(\.posts).isEmpty)
+        _ = try await account.apply(review, sender: sender)
+        state = try await server.state()
+        XCTAssertEqual(state.events.count, 1)
+        XCTAssertTrue(state.sent.isEmpty)
+    }
+
+    func testChangesMadeElsewhereAreKept() async throws {
+        let server = try PracticeServer()
+        let (account, connection, sender, home) = try await account(server)
+        let meeting = Meeting(soon([Self.elena]), own: Self.own)
+        let file = home.appendingPathComponent("x.ics")
+        try await connection.put(meeting.text, at: file, tag: nil)
+        _ = try await account.refresh()
+        let one = try await account.occurrences(in: ahead)[0]
+        var edited = one.event
+        edited.place = "Room 4"
+        try await account.save(edited, from: one, scope: .all, in: home)
+        var theirs = meeting
+        theirs.record(.accepted, of: Self.elena, at: nil)
+        var copy = try await connection.files([file], in: home)[0]
+        try await connection.put(theirs.text, at: file, tag: copy.tag)
+        var outcome = try await account.apply(account.review(), sender: sender)
+        XCTAssertEqual(outcome.saved, 1)
+        copy = try await connection.files([file], in: home)[0]
+        XCTAssertEqual(Meeting(copy.text)?.main?.place, "Room 4")
+        XCTAssertEqual(Meeting(copy.text)?.main?.guest([Self.elena.email])?.status, .accepted)
+
+        let now = try await account.occurrences(in: ahead)[0]
+        edited = now.event
+        edited.title = "Mine"
+        try await account.save(edited, from: now, scope: .all, in: home)
+        try await connection.put(copy.text.replacingOccurrences(of: "SUMMARY:Plan", with: "SUMMARY:Theirs"), at: file, tag: copy.tag)
+        outcome = try await account.apply(account.review(), sender: sender)
+        XCTAssertEqual(outcome.saved, 0)
+        let changes = try await account.changes()
+        XCTAssertNotNil(changes.first?.warning)
+        outcome = try await account.apply(account.review(), sender: sender)
+        XCTAssertEqual(outcome.saved, 1)
+        copy = try await connection.files([file], in: home)[0]
+        XCTAssertEqual(Meeting(copy.text)?.main?.title, "Mine")
+    }
+
+    func testMailedInvitationsUpdatesAndRepliesAreOffered() async throws {
+        let server = try PracticeServer()
+        let (account, connection, sender, home) = try await account(server)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try MailDatabase(directory: directory)
+        let mail = MailAccount(settings: server.settings, password: server.password, database: database) { _ in }
+        let file = directory.appendingPathComponent("mail.sqlite")
+        var ids = 0
+        func arrive(_ item: EventMail, from: Address = Self.elena) async throws {
+            ids += 1
+            try await server.mail("cal\(ids)@x", item.subject, from: from.full, minutes: Double(ids),
+                                  extra: "Content-Type: text/calendar; method=\(item.method.rawValue); charset=utf-8\n",
+                                  body: item.calendar.replacingOccurrences(of: "\r", with: ""))
+            await mail.refresh()
+            _ = try await account.readMail(at: file)
+        }
+        _ = try await account.refresh()
+        let invited = Meeting(soon([Self.own]), own: Self.elena)
+        try await arrive(Scheduling.mails(from: nil, to: invited, own: Self.elena)[0])
+        var updates = try await account.updates()
+        XCTAssertEqual(updates.map(\.kind), [.invitation])
+        XCTAssertNil(updates[0].warning)
+        try await account.apply(updates[0], answer: .accepted)
+        updates = try await account.updates()
+        XCTAssertTrue(updates.isEmpty)
+        _ = try await account.apply(account.review(), sender: sender)
+        var state = try await server.state()
+        XCTAssertEqual(state.sent.map(\.to), [[Self.elena.email]])
+        XCTAssertEqual(state.events.count, 1)
+
+        var moved = invited
+        let old = invited.occurrences(in: ahead, calendar: home)[0]
+        var edited = old.event
+        edited.start.date += 3600
+        edited.end.date += 3600
+        _ = moved.save(edited, from: old, scope: .all, own: Self.elena, now: .now.addingTimeInterval(5))
+        let change = Scheduling.mails(from: invited, to: moved, own: Self.elena)[0]
+        try await arrive(change, from: Self.bo)
+        updates = try await account.updates()
+        XCTAssertNotNil(updates.first?.warning, "Someone else sent this.")
+        try await arrive(change)
+        updates = try await account.updates()
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertNil(updates[0].warning)
+        try await account.apply(updates[0], answer: .accepted)
+        _ = try await account.apply(account.review(), sender: sender)
+        var shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.map(\.start), [edited.start.date])
+
+        try await arrive(Scheduling.mails(from: moved, to: nil, own: Self.elena, now: .now.addingTimeInterval(10))[0])
+        updates = try await account.updates()
+        XCTAssertEqual(updates.map(\.kind), [.cancelled])
+        try await account.apply(updates[0])
+        let sent = try await server.state().sent.count
+        _ = try await account.apply(account.review(), sender: sender)
+        state = try await server.state()
+        XCTAssertTrue(state.events.isEmpty)
+        XCTAssertEqual(state.sent.count, sent, "The organizer already knows.")
+
+        let hosted = Meeting(soon([Self.elena]), own: Self.own)
+        try await connection.put(hosted.text, at: home.appendingPathComponent("h.ics"), tag: nil)
+        _ = try await account.refresh()
+        var answered = hosted
+        answered.answer(.declined, own: Self.elena)
+        try await arrive(Scheduling.mails(from: hosted, to: answered, own: Self.elena)[0])
+        updates = try await account.updates()
+        XCTAssertEqual(updates.map(\.kind), [.reply(.declined)])
+        try await account.applyReplies()
+        let review = try await account.review()
+        XCTAssertTrue(review.flatMap(\.posts).isEmpty)
+        _ = try await account.apply(review, sender: sender)
+        shown = try await account.occurrences(in: ahead)
+        XCTAssertEqual(shown.first?.event.guest([Self.elena.email])?.status, .declined)
+        updates = try await account.updates()
+        XCTAssertTrue(updates.isEmpty)
+    }
+    #endif
+}

@@ -40,7 +40,7 @@ public struct CalendarServer: Sendable {
         }
     }
 
-    private func request(_ method: String, _ url: URL, depth: String? = nil, body: String? = nil,
+    func request(_ method: String, _ url: URL, depth: String? = nil, body: String? = nil,
                          headers: [String: String] = [:]) async throws -> (data: Data, response: HTTPURLResponse) {
         guard url.scheme == "https" || ["localhost", "127.0.0.1"].contains(url.host) else { throw MailError.insecure }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
@@ -58,7 +58,7 @@ public struct CalendarServer: Sendable {
         return (data, http)
     }
 
-    private func find(_ properties: String, at url: URL, depth: String = "0") async throws -> [(href: URL, node: XMLElement)] {
+    func find(_ properties: String, at url: URL, depth: String = "0") async throws -> [(href: URL, node: XMLElement)] {
         let body = """
         <?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>\(properties)</d:prop></d:propfind>
         """
@@ -67,7 +67,7 @@ public struct CalendarServer: Sendable {
         return try Self.responses(data, relativeTo: response.url ?? url)
     }
 
-    private static func responses(_ data: Data, relativeTo url: URL) throws -> [(href: URL, node: XMLElement)] {
+    static func responses(_ data: Data, relativeTo url: URL) throws -> [(href: URL, node: XMLElement)] {
         let document = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
         return try document.nodes(forXPath: "//*[local-name()='response']").compactMap { node in
             guard let element = node as? XMLElement,
@@ -78,7 +78,7 @@ public struct CalendarServer: Sendable {
         }
     }
 
-    private static func href(_ name: String, in node: XMLElement, relativeTo url: URL) throws -> URL? {
+    static func href(_ name: String, in node: XMLElement, relativeTo url: URL) throws -> URL? {
         try node.nodes(forXPath: ".//*[local-name()='\(name)']/*[local-name()='href']").first?.stringValue
             .flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
             .flatMap { $0.host == url.host && $0.scheme == url.scheme && $0.port == url.port ? $0 : nil }
@@ -114,32 +114,31 @@ public struct CalendarServer: Sendable {
         throw MailError.missing("No calendars were found at that address.")
     }
 
-    #if CHANGES
-    func save(_ invitation: Invitation, answer: Invitation.Answer, own: String, in calendar: URL) async throws {
+    func copies(of uid: String, in calendar: URL) async throws -> [Copy] {
         let query = """
         <?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
         <d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
-        <c:prop-filter name="UID"><c:text-match collation="i;octet">\(HTMLText.escape(invitation.uid))</c:text-match></c:prop-filter>
+        <c:prop-filter name="UID"><c:text-match collation="i;octet">\(HTMLText.escape(uid))</c:text-match></c:prop-filter>
         </c:comp-filter></c:comp-filter></c:filter></c:calendar-query>
         """
         let (data, response) = try await request("REPORT", calendar, depth: "1", body: query)
         guard response.statusCode == 207 else { throw MailError.refused("The calendar couldn’t be read (\(response.statusCode)).") }
-        let existing = try Self.responses(data, relativeTo: calendar).compactMap { item -> (url: URL, tag: String, text: String)? in
-            guard let text = try item.node.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue,
-                  Invitation(text)?.uid == invitation.uid else { return nil }
-            return (item.href, try item.node.nodes(forXPath: ".//*[local-name()='getetag']").first?.stringValue ?? "*", text)
-        }.first
-        if answer == .decline && existing == nil { return }
-        let name = MailMessage.key(invitation.uid) + ".ics"
-        let target = existing?.url ?? calendar.appendingPathComponent(name)
-        let text = invitation.stored(own: own, answer: answer, existing: existing?.text)
-        let (_, saved) = try await request("PUT", target, body: text, headers: [
-            "Content-Type": "text/calendar; charset=utf-8",
-            existing == nil ? "If-None-Match" : "If-Match": existing?.tag ?? "*"
-        ])
-        guard (200..<300).contains(saved.statusCode) else {
-            throw MailError.refused("The meeting couldn’t be saved to your calendar (\(saved.statusCode)).")
+        return try Self.copies(data, relativeTo: calendar).filter { Meeting($0.text)?.uid == uid }
+            .sorted { Meeting($0.text)!.version > Meeting($1.text)!.version }
+    }
+
+    #if CHANGES
+    func save(_ invitation: Invitation, answer: Invitation.Answer, own: String, in calendar: URL) async throws {
+        var existing = try await copies(of: invitation.uid, in: calendar).first
+        if existing == nil {
+            for other in try await overview(near: calendar).calendars where other.writable && !other.shared && other.url != calendar {
+                existing = try await copies(of: invitation.uid, in: other.url).first
+                if existing != nil { break }
+            }
         }
+        if answer == .decline && existing == nil { return }
+        let text = invitation.stored(own: own, answer: answer, existing: existing?.text)
+        try await put(text, at: existing?.url ?? calendar.appendingPathComponent(MailMessage.key(invitation.uid) + ".ics"), tag: existing?.tag)
     }
     #endif
 }

@@ -20,6 +20,7 @@ folders = {"INBOX": Folder(), "INBOX.Sent": Folder(("\\Sent",)), "INBOX.Trash": 
            "INBOX.Entw&APw-rfe": Folder(("\\Drafts",))}
 log = []
 events = {}
+history = []
 sent = []
 
 
@@ -273,10 +274,10 @@ class Calendar(http.server.BaseHTTPRequestHandler):
             return True
         self.answer(401)
 
-    def multi(self, items):
+    def multi(self, items, more=""):
         self.answer(207, '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">' + "".join(
             "<d:response><d:href>%s</d:href><d:propstat><d:prop>%s</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
-            % item for item in items) + "</d:multistatus>")
+            % item for item in items) + more + "</d:multistatus>")
 
     def do_PROPFIND(self):
         if not self.allowed():
@@ -284,30 +285,65 @@ class Calendar(http.server.BaseHTTPRequestHandler):
         home = "/remote.php/dav/calendars/robin/"
         calendar = lambda name, kind: (home + name + "/", "<d:displayname>%s</d:displayname><d:resourcetype><d:collection/><cal:calendar/>"
                                        "</d:resourcetype><cal:supported-calendar-component-set><cal:comp name='%s'/>"
-                                       "</cal:supported-calendar-component-set>" % (name.title(), kind))
+                                       "</cal:supported-calendar-component-set><d:sync-token>http://sabre.io/ns/sync/%d</d:sync-token>"
+                                       "<d:current-user-principal><d:href>/remote.php/dav/principals/users/robin/</d:href></d:current-user-principal>"
+                                       % (name.title(), kind, len(history)))
         if self.path == "/remote.php/dav/":
             self.multi([(self.path, "<d:current-user-principal><d:href>/remote.php/dav/principals/users/robin/</d:href></d:current-user-principal>")])
         elif self.path.endswith("/users/robin/"):
             self.multi([(self.path, "<cal:calendar-home-set><d:href>%s</d:href></cal:calendar-home-set>" % home)])
         elif self.path == home:
-            self.multi([(home, "<d:resourcetype><d:collection/></d:resourcetype>"), calendar("personal", "VEVENT"), calendar("tasks", "VTODO")])
+            self.multi([(home, "<d:resourcetype><d:collection/></d:resourcetype>"), calendar("personal", "VEVENT"), calendar("tasks", "VTODO")]
+                       + ([calendar("work", "VEVENT")] if "--work" in sys.argv else []))
+        elif self.path.startswith(home):
+            self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag>" % tag) for path, (tag, _) in events.items() if path.startswith(self.path)])
         else:
             self.answer(404)
 
     def do_REPORT(self):
         if self.allowed():
-            uid = re.search(r"<c:text-match[^>]*>([^<]*)<", self.text).group(1)
+            if "sync-collection" in self.text:
+                since = int(re.search(r"sync/(\d+)<", self.text).group(1))
+                paths = {path for path in history[since:] if path.startswith(self.path)}
+                gone = "".join("<d:response><d:href>%s</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>" % path
+                               for path in paths if path not in events)
+                return self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag>" % events[path][0]) for path in paths if path in events], gone)
+            wanted = re.search(r"<c:text-match[^>]*>([^<]*)<", self.text)
+            listed = re.findall(r"<d:href>([^<]*)<", self.text)
             escape = lambda t: t.replace("&", "&amp;").replace("<", "&lt;")
             self.multi([(path, "<d:getetag>&quot;%d&quot;</d:getetag><cal:calendar-data>%s</cal:calendar-data>" % (tag, escape(text)))
-                        for path, (tag, text) in events.items() if "UID:" + uid in text])
+                        for path, (tag, text) in events.items() if path.startswith(self.path)
+                        and ("UID:" + wanted.group(1) in text if wanted else path in listed)])
 
     def do_PUT(self):
         if self.allowed():
             old = events.get(self.path)
             if old and self.headers.get("If-Match") != '"%d"' % old[0] or not old and self.headers.get("If-None-Match") != "*":
                 return self.answer(412)
-            events[self.path] = (old[0] + 1 if old else 1, self.text)
+            events[self.path] = (len(history) + 1, self.text)
+            history.append(self.path)
+            log.append("PUT " + self.headers.get("Schedule-Reply", ""))
             self.answer(204 if old else 201)
+
+    def do_DELETE(self):
+        if self.allowed():
+            if self.path not in events:
+                return self.answer(404)
+            if self.headers.get("If-Match") != '"%d"' % events[self.path][0]:
+                return self.answer(412)
+            del events[self.path]
+            history.append(self.path)
+            log.append("DELETE " + self.headers.get("Schedule-Reply", ""))
+            self.answer(204)
+
+    def do_MOVE(self):
+        if self.allowed():
+            target = urllib.parse.urlparse(self.headers["Destination"]).path
+            if target in events:
+                return self.answer(412)
+            events[target] = events.pop(self.path)
+            history.extend([self.path, target])
+            self.answer(201)
 
     def do_GET(self):
         with lock:
