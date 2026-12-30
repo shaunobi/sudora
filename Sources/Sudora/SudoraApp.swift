@@ -11,6 +11,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        Task.detached(priority: .background) { await Homebrew.update(log: MailStore.home.appendingPathComponent("updates.log")) }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

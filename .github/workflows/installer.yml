@@ -1,0 +1,60 @@
+name: Installer
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+permissions:
+  contents: write
+concurrency: installer-${{ github.ref }}
+defaults:
+  run:
+    shell: zsh -euo pipefail {0}
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        run: |
+          git init -q .
+          git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY $GITHUB_SHA
+          git checkout -q FETCH_HEAD
+      - name: Test the reading build
+        run: SUDORA_STAGE=reading swift test --scratch-path .build/test-reading
+      - name: Test the full build
+        run: SUDORA_STAGE=full swift test --scratch-path .build/test-full
+      - name: Install a copy with Homebrew and let it update itself
+        run: scripts/update-test.sh
+      - name: Build and publish the release
+        if: github.ref == 'refs/heads/main'
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          export NOTARY_KEY=$RUNNER_TEMP/notary.p8
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          secret=$(uuidgen)
+          print -r -- $NOTARY_KEY_TEXT > $NOTARY_KEY
+          print -r -- $CERTIFICATE | base64 --decode > $RUNNER_TEMP/certificate.p12
+          security create-keychain -p $secret $keychain
+          security set-keychain-settings $keychain
+          security unlock-keychain -p $secret $keychain
+          security import $RUNNER_TEMP/certificate.p12 -k $keychain -P $CERTIFICATE_PASSWORD -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k $secret $keychain > /dev/null
+          security list-keychains -d user -s $keychain login.keychain-db
+          scripts/installer.sh release
+          version=$(plutil -extract CFBundleVersion raw .build/installer/Sudora.app/Contents/Info.plist)
+          gh release create $version .build/Sudora.dmg --repo $GITHUB_REPOSITORY --target $GITHUB_SHA --title "Sudora $version" --generate-notes
+          scripts/cask.sh > cask.rb
+          git fetch -q https://github.com/$GITHUB_REPOSITORY main
+          git checkout -q FETCH_HEAD
+          mkdir -p Casks
+          mv cask.rb Casks/sudora.rb
+          git add Casks
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Release Sudora $version"
+          git push -q https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY HEAD:main
