@@ -46,8 +46,8 @@ import SwiftUI
                 CalendarActionItems(calendar: appDelegate.calendar)
             }
             CommandGroup(before: .toolbar) {
-                Button("Mail") { appDelegate.calendar.switchTo(mail: true) }.keyboardShortcut("1")
-                Button("Calendar") { appDelegate.calendar.switchTo(mail: false) }.keyboardShortcut("2")
+                Button("Mail") { appDelegate.calendar.switchTo(mail: true) }.keyboardShortcut(for: .mail)
+                Button("Calendar") { appDelegate.calendar.switchTo(mail: false) }.keyboardShortcut(for: .calendar)
             }
         }
     }

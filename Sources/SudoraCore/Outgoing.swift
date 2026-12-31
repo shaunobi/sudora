@@ -50,7 +50,14 @@ public enum Outgoing {
     public enum Kind: Sendable { case reply, replyAll, forward }
 
     public static func bare(_ subject: String) -> String {
-        subject.replacing(/^(?i)(\s*(re|fwd?|aw|wg)(\[\d+\])?\s*:\s*)+/, with: "").trimmingCharacters(in: .whitespaces)
+        var rest = subject[...]
+        while let colon = rest.prefix(12).firstIndex(of: ":") {
+            let word = rest[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let prefix = word.prefix { $0 != "[" }, number = word.dropFirst(prefix.count)
+            guard ["re", "fw", "fwd", "aw", "wg"].contains(prefix), number.isEmpty || number.last == "]" && Int(number.dropFirst().dropLast()) != nil else { break }
+            rest = rest[rest.index(after: colon)...]
+        }
+        return rest.trimmingCharacters(in: .whitespaces)
     }
 
     public static func draft(_ kind: Kind, to message: MailMessage, content: MessageContent, own: String) -> Draft {

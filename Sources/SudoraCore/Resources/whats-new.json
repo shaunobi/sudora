@@ -1,5 +1,26 @@
 [
   {
+    "date": "2026-12-31",
+    "notes": [
+      {
+        "title": "One thread at a time",
+        "text": "Lists now open at the top. J and K, or the arrow keys, move down and up one thread at a time and stop at every one. ⇧J and ⇧K go to the next thread with unread mail. Space and ⇧Space page through the open thread. ⌥T and ⌥R are gone."
+      },
+      {
+        "title": "All your mail in one list",
+        "text": "All is to the left of Unread and holds every thread, including sent and archived mail. Only Trash, Spam and Drafts are left out. Press ⇧Tab from Unread to open it."
+      },
+      {
+        "title": "U moves on",
+        "text": "After you press U to mark a message read or unread, Sudora goes to the next unread message in the thread, or to the next thread in the direction you were going."
+      },
+      {
+        "title": "Commands that fit what you’re doing",
+        "text": "⌘K now lists only the commands you can use right now, with their keys. It works while you edit an event, and ⇧⌘K does the same while you write a message."
+      }
+    ]
+  },
+  {
     "date": "2026-12-30",
     "notes": [
       {

@@ -9,7 +9,6 @@ public struct Decision: Codable, Equatable, Identifiable, Sendable {
         public let threadID: String
         public let messageID: String
         public let threadMessageIDs: [String]
-        public let navigation: Inbox.Navigation
         public let anchorID: String?
         public let before: MailMessage.Flags
     }

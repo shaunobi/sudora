@@ -39,13 +39,13 @@ Every push to `main` that changes more than documents is tested, signed, checked
 
 ## Reading and changing mail
 
-The main list holds your conversations: the inbox, plus threads you started that nobody has answered yet. The thread with the newest message or unsent draft is on top. **Triage** shows only the threads that are unread when Sudora opens and starts on the bottom one. K works up the list, going through each thread’s unread messages and drafts from oldest to newest before it moves to the next thread, and J goes back down. The open thread keeps its place in the list until you leave it, even when something new arrives in it. New mail and anything you write join the list, and nothing leaves it until you save with **$**, even after you read, archive or delete it. **Read through** shows every thread in its place by date and visits every message, including your replies. Switching between them keeps your place. The unread number above the list is also on the Dock icon. In other folders, press ⌥T to list only unread threads.
+Sudora opens on **Unread**, at the top of the list. The thread with the newest message or unsent draft is on top. J and K, or the arrow keys, move down and up one thread at a time and stop at every one. A thread opens on its oldest unread message, or its newest message if everything is read. In lists that also hold read mail, ⇧J and ⇧K go to the next thread with unread mail. The open thread keeps its place in the list until you leave it, even when something new arrives in it. New mail and anything you write join Unread, and nothing leaves it until you save with **$**, even after you read, archive or delete it. The number of unread messages in Unread is also on the Dock icon.
 
-Sudora sorts the main list into inboxes by itself. **Unread** comes first and is the only one limited to unread mail. It’s the Triage list, and **All** takes its place while you read through. **Sent** holds every thread you’ve written in, including those no longer in the inbox. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. These list all their mail in the inbox, read and unread, with the number unread. Tab stops at Unread, Sent and the inboxes that have a thread in the unread list. Click any other, or press G and type its name. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
+Sudora sorts your mail into inboxes by itself. **All** holds every thread, sent and archived ones included, except mail in Trash, Spam and Drafts. A thread that’s still in the inbox shows its inbox and sent messages there. **Unread** is the only one limited to unread mail. It also holds threads you started that nobody has answered by the date you set. **Sent** holds every thread you’ve written in. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. These list all their mail in the inbox, read and unread, with the number unread. Tab stops at All, Unread, Sent and the inboxes that have a thread in the unread list. Click any other, or press G and type its name. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
 
 Drag the space between the list and the reader to resize them. Double-click it to go back to the default.
 
-Moving through mail never marks it read. Press U to mark a message read, and again to mark it unread. A filled dot means unread, and an outlined dot means read. In the list, the dot shows the number of unread messages when there are two or more, and a plus sign above 9. Queueing a reply or forward also marks the message you answered or forwarded read.
+Moving through mail never marks it read. Press U to mark a message read, or unread if it’s read. U then moves on: to another unread message in the thread if there is one, otherwise to the next thread in the direction you’re going. At the end of the list it stays put. A filled dot means unread, and an outlined dot means read. In the list, the dot shows the number of unread messages when there are two or more, and a plus sign above 9. Queueing a reply or forward also marks the message you answered or forwarded read.
 
 Press P to push a thread to a later date. Pick a time or type one, such as “fri 2pm”, “3 days” or “jan 5”. It stays in the list with its date, and P takes it back, until you press **$**. It comes back on top, marked Returned, at that time, or earlier if someone replies. The date is saved right away, so if you quit first the thread is out of the list when you reopen Sudora. U takes the mark off. Dates without a time mean 8 AM. Pushed threads stay in the inbox on the server, so other Macs and mail apps still show them.
 
@@ -63,13 +63,13 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 
 | Keys | Action |
 | --- | --- |
-| K / J | Next unread message or draft, up the list / back down. Threads you’ve archived, deleted, pushed or marked as spam stay in the path until you save. Shift jumps a thread. Hold to keep moving. |
-| Tab / ⇧Tab | Next / previous inbox with unread mail. |
-| Home / End | Newest / oldest message in the list. Press Home, then J, to triage newest first. |
+| J / K · ↓ / ↑ | Next thread down / up the list. Threads you’ve archived, deleted, pushed or marked as spam stay in the path until you save. Hold to keep moving. |
+| ⇧J / ⇧K · ⇧↓ / ⇧↑ | Next thread down / up with unread mail. |
+| Tab / ⇧Tab | Next / previous inbox: All, Unread, Sent and those with unread mail. |
+| Home / End | Newest / oldest thread in the list. |
 | [ / ] · Esc | Older / newer message in the thread. Esc returns to your place. |
-| Page Up / Down | Page up to newer or down to older messages in this thread, two-thirds of a page at a time. Shift jumps a whole message. Option pages without leaving the message you’re on. |
-| ↑ / ↓ | Scroll the reader. Shift scrolls the list. |
-| U | Mark read or unread. |
+| Space / ⇧Space · Page Down / Up | Page down to older or up to newer messages in this thread, two-thirds of a page at a time. ⇧Page Down and ⇧Page Up jump a whole message. Option pages without leaving the message you’re on. |
+| U | Mark read or unread, and move on. |
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
 | P · ⇧P | Push the thread to a later date, or wait for a reply if the latest message is yours. P again takes a push back. See pushed and waiting threads and bring one back. |
 | ⌘Z | Undo. |
@@ -78,13 +78,12 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | ⌘↩ · ↩ · Esc | Queue the message to send, edit an unsent message, close it and keep the draft. |
 | ⌘B · ⌘I · ⌘U · ⇧⌘X | Bold, italic, underline, strikethrough. |
 | ⇧⌘7 · ⇧⌘8 · ⌘K | Numbered list, bulleted list, link. Tab and ⇧Tab change a list item’s level. |
-| ⌥T · ⌥R | Show only unread threads, show every thread. |
 | / · G · ⌘R | Search all mail, go to an inbox, folder or draft, check for mail. |
 | V · ⇧V | Load images in this message, always load them from this sender. ⇧V again stops. |
 | . | Show or hide quoted text. |
 | O · I | Open the attachment, show the sending app. |
 | Y · M · N | Answer an invitation yes, maybe or no. On a guest’s answer, Y updates the guest list. The same key takes it back. |
-| ⌘K or ? | Every command. |
+| ⌘K or ? | Every command you can use right now, with its keys. While writing, it’s ⇧⌘K. |
 
 Designed email appears as it was designed, with scripts off and internet images blocked until you press V. ⇧V always loads them for that sender, except in Junk. The list of senders stays on your Mac.
 
@@ -110,7 +109,7 @@ If the server holds several copies of an event, Sudora shows it once. The copy s
 | O · R | Open the event’s link, write to everyone invited. |
 | U · / · L | Next update, search, show or hide calendars. |
 | ⌘Z · $ | Undo, review and save. |
-| ⌘K or ? | Every command. |
+| ⌘K or ? | Every command you can use right now, with its keys. |
 
 ## What is stored
 

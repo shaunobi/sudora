@@ -2,22 +2,6 @@ import SwiftUI
 import SudoraCore
 
 @MainActor
-struct MailActionItems: View {
-    @ObservedObject var mail: MailStore
-
-    var body: some View {
-        ForEach(MailAction.Group.allCases, id: \.self) { group in
-            Menu(group.rawValue) {
-                ForEach(MailAction.allCases.filter { $0.group == group }, id: \.self) { action in
-                    Button(action.hint) { mail.perform(action) }
-                        .disabled(!mail.canPerform(action))
-                }
-            }
-        }
-    }
-}
-
-@MainActor
 struct InboxScreen: View {
     @ObservedObject var mail: MailStore
     @AppStorage("Sudora.listWidth") var listWidth = 0.0
@@ -43,7 +27,7 @@ struct InboxScreen: View {
         }
         .tint(.deepTurquoise)
         .preferredColorScheme(.light)
-        .background(MailKeys(mail: mail))
+        .background(KeyListener(press: press))
         .toolbar { if mail.phase == .ready || mail.phase == .sample { tools } }
         .sheet(item: $mail.panel, onDismiss: mail.didDismissPanel) { panel in
             Group {
@@ -83,27 +67,17 @@ struct InboxScreen: View {
                     .help(status)
             }
             if mail.phase == .sample { Button("Sign in…") { mail.leaveSample() } }
-            Picker("Navigation", selection: Binding(
-                get: { mail.mode },
-                set: { mail.perform($0 == .readThrough ? .startReadThrough : .startTriage) }
-            )) {
-                Text("Triage").tag(Inbox.Navigation.triage)
-                Text("Read through").tag(Inbox.Navigation.readThrough)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .help("Triage lists unread threads and keeps them until you save with $. Read through lists every thread by date. The other tabs always list every thread.")
             if mail.queued > 0 {
                 Button { mail.perform(.save) } label: {
-                    Text("Save \(mail.queued.formatted())  $").fontWeight(.semibold).foregroundStyle(Color.ink)
+                    Text("Save \(mail.queued.formatted())  \(MailAction.save.key)").fontWeight(.semibold).foregroundStyle(Color.ink)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.amber)
                 .disabled(!mail.canPerform(.save))
                 .help(MailAction.save.hint)
             }
-            Button { mail.perform(.undo) } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                .help(MailAction.undo.hint).disabled(!mail.canPerform(.undo))
+            Button { mail.perform(MailAction.undo) } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .help(MailAction.undo.hint).disabled(!mail.canPerform(MailAction.undo))
             Button { mail.perform(.compose) } label: { Label("New message", systemImage: "square.and.pencil") }
                 .help(MailAction.compose.hint).disabled(!mail.canPerform(.compose))
             Menu { MailActionItems(mail: mail) } label: { Label("Actions", systemImage: "ellipsis.circle") }
@@ -156,8 +130,9 @@ struct InboxScreen: View {
             Divider()
             if let inbox { ThreadList(inbox: inbox, mail: mail) } else {
                 Text(mail.searching ? mail.query.isEmpty ? "Type to search. Return moves to the results." : "No messages"
-                     : mail.open != .all ? "Nothing here. Press Tab for the next inbox."
-                     : mail.unreadOnly ? "Nothing unread. Press ⌥R to read through all your mail." : "No messages")
+                     : mail.title != nil ? "No messages"
+                     : mail.open == .unread ? "Nothing unread. Press \(MailAction.previousInbox.key) for all your mail."
+                     : "Nothing here. Press \(MailAction.nextInbox.key) for the next inbox.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(24)
                     .frame(maxHeight: .infinity)
             }
@@ -185,37 +160,40 @@ struct InboxScreen: View {
     func shortcuts(_ inbox: Inbox?) -> some View {
         HStack(spacing: 16) {
             if mail.editor != nil {
-                hint("⌘↩", "Queue to send")
-                hint("⌘B", "Bold")
-                hint("⌘K", "Link")
-                hint("Esc", "Close and keep the draft")
-                hint("⇧⌘A", "Attach")
+                KeyHint(WritingAction.queue, text: "Queue to send")
+                KeyHint(WritingAction.bold, text: "Bold")
+                KeyHint(WritingAction.link, text: "Link")
+                KeyHint(WritingAction.close, text: "Close and keep the draft")
+                KeyHint(WritingAction.attach, text: "Attach")
             } else {
-            if mail.canPerform(.edit) { hint("↩", "Edit draft") }
-            hint("K J", inbox?.contextAnchorID != nil ? "In thread" : "Messages")
-            if mail.inboxes.count > 1 { hint("Tab", "Next inbox") }
-            hint("U", "Read or unread")
-            hint("E", "Archive")
-            hint("D", "Delete")
-            hint("P", mail.waitsForReply ? "Wait for reply" : "Push to later")
-            hint("R", "Reply")
-            if mail.canPerform(.maybe) { hint("Y M N", "Answer") } else if mail.canPerform(.accept) { hint("Y", "Update guest list") }
-            hint("$", "Save")
-            hint("/", "Search")
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) {
-                    hint("!", "Spam")
-                    hint("G", "Folders")
-                    hint("[ ]", "In thread")
-                    hint("↑↓", "Scroll")
+                if mail.canPerform(.edit) { KeyHint(MailAction.edit, text: "Edit draft") }
+                KeyHint(MailAction.down, .up, text: "Threads")
+                if mail.skipsRead { KeyHint(MailAction.downUnread, .upUnread, text: "Unread") }
+                if mail.inboxes.count > 1 { KeyHint(MailAction.nextInbox, text: "Next inbox") }
+                KeyHint(MailAction.toggleRead, text: "Read or unread")
+                KeyHint(MailAction.archive, text: "Archive")
+                KeyHint(MailAction.delete, text: "Delete")
+                KeyHint(MailAction.push, text: mail.waitsForReply ? "Wait for reply" : "Push to later")
+                KeyHint(MailAction.reply, text: "Reply")
+                if mail.canPerform(.maybe) { KeyHint(MailAction.accept, .maybe, .decline, text: "Answer") }
+                else if mail.canPerform(.accept) { KeyHint(MailAction.accept, text: "Update guest list") }
+                KeyHint(MailAction.save, text: "Save")
+                KeyHint(MailAction.search, text: "Search")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        KeyHint(MailAction.pageDown, text: "Page down")
+                        KeyHint(MailAction.spam, text: "Spam")
+                        KeyHint(MailAction.folders, text: "Folders")
+                        KeyHint(MailAction.older, .newer, text: "In thread")
+                    }
+                    Color.clear.frame(width: 0, height: 1)
                 }
-                Color.clear.frame(width: 0, height: 1)
-            }
             }
             Spacer()
-            if mail.editor == nil {
-                Button { mail.perform(.commands) } label: { hint("⌘K", "Commands") }
-                    .buttonStyle(.plain)
+            if mail.editor != nil {
+                Button { mail.perform(WritingAction.commands) } label: { KeyHint(WritingAction.commands, text: "Commands") }.buttonStyle(.plain)
+            } else {
+                Button { mail.perform(MailAction.commands) } label: { KeyHint(MailAction.commands, text: "Commands") }.buttonStyle(.plain)
             }
         }
         .font(.callout)
@@ -224,13 +202,19 @@ struct InboxScreen: View {
         .frame(height: 38)
     }
 
-    private func hint(_ key: String, _ description: String) -> some View {
-        HStack(spacing: 5) {
-            Text(key).font(.system(.caption, design: .monospaced).weight(.medium))
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.11), in: RoundedRectangle(cornerRadius: 4))
-            Text(description).foregroundStyle(.secondary)
+    private func press(_ press: KeyPress) -> Bool {
+        guard !mail.isModal else { return false }
+        if mail.editor != nil, let action = WritingAction.matching(press.key), mail.canPerform(action) {
+            if !press.repeating || action.repeatable { mail.perform(action) }
+            return true
         }
+        guard !press.typing, let action = MailAction.matching(press.key) else { return false }
+        if !mail.canPerform(action) {
+            if [.nextInbox, .previousInbox].contains(action) { return false }
+            if [.goBack, .edit].contains(action) { return mail.editor == nil && !press.fullScreen }
+        }
+        if !press.repeating || action.repeatable && !press.late { mail.perform(action, repeating: press.repeating) }
+        return true
     }
 
     private func evidence(_ guess: AppGuess) -> some View {
@@ -262,7 +246,7 @@ private struct InboxTabs: View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 ForEach(mail.inboxes) { inbox in
-                    InboxTab(name: mail.name(inbox), unread: mail.unread[inbox.id] ?? 0, selected: inbox == mail.open) { mail.show(inbox) }
+                    InboxTab(name: inbox.name, unread: mail.unread[inbox.id] ?? 0, selected: inbox == mail.open) { mail.show(inbox) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("tabs")) } action: { frames[inbox.id] = $0 }
                 }
             }

@@ -115,7 +115,7 @@ struct QueuedMark: View {
         .padding(.horizontal, 6).frame(height: 17)
         .background(fill, in: Capsule())
         .fixedSize()
-        .help(text == "Draft" ? "Not finished. Press Return to edit it." : "Waiting. Press $ to review and send or save.")
+        .help(text == "Draft" ? "Not finished. Press \(MailAction.edit.key) to edit it." : "Waiting. Press \(MailAction.save.key) to review and send or save.")
     }
 }
 
@@ -133,10 +133,10 @@ private struct LaterMark: View {
 
     private var help: String {
         switch later {
-        case .pushed(let date): "Comes back \(MailDate.later(date)), or when someone replies. Press P to take it back."
-        case .returned: "Back from later. Press U when you’re done with it, or P to push it again."
-        case .waiting(let date): "Comes back if there’s no reply by \(MailDate.later(date)). Press P to change the date."
-        case .unanswered: "Nobody replied in time. Press U when you’re done with it, or P to wait again."
+        case .pushed(let date): "Comes back \(MailDate.later(date)), or when someone replies. Press \(MailAction.push.key) to take it back."
+        case .returned: "Back from later. Press \(MailAction.toggleRead.key) when you’re done with it, or \(MailAction.push.key) to push it again."
+        case .waiting(let date): "Comes back if there’s no reply by \(MailDate.later(date)). Press \(MailAction.push.key) to change the date."
+        case .unanswered: "Nobody replied in time. Press \(MailAction.toggleRead.key) when you’re done with it, or \(MailAction.push.key) to wait again."
         }
     }
 
@@ -397,8 +397,8 @@ struct MessageRow: View {
             if !content.attachments.isEmpty { attachments(content.attachments) }
             if message.draft != nil, mail.inbox?.message.id == message.id, mail.canPerform(.edit) {
                 HStack {
-                    Button("Edit (↩)") { mail.perform(.edit) }
-                    Button("Delete (D)") { mail.perform(.delete) }
+                    Button("Edit (\(MailAction.edit.key))") { mail.perform(.edit) }
+                    Button("Delete (\(MailAction.delete.key))") { mail.perform(.delete) }
                 }
             }
         } else {
@@ -411,13 +411,13 @@ struct MessageRow: View {
             Image(systemName: "photo").accessibilityHidden(true)
             if mail.alwaysShowsImages(message), mail.showsImages(message.id) {
                 Text("Images from this sender always load.")
-                Button("Stop (⇧V)") { mail.alwaysShowImages(message) }
+                Button("Stop (\(MailAction.senderImages.key))") { mail.alwaysShowImages(message) }
             } else {
                 if !mail.showsImages(message.id) {
                     Text("Images from the internet are blocked.")
-                    Button("Load images (V)") { mail.showImages(message) }
+                    Button("Load images (\(MailAction.images.key))") { mail.showImages(message) }
                 }
-                if mail.folder?.role != .junk { Button("Always from this sender (⇧V)") { mail.alwaysShowImages(message) } }
+                if mail.folder?.role != .junk { Button("Always from this sender (\(MailAction.senderImages.key))") { mail.alwaysShowImages(message) } }
             }
         }
         .buttonStyle(.link).font(.callout).foregroundStyle(.secondary)
@@ -476,8 +476,8 @@ private struct InvitationCard: View {
     private var outcome: String {
         guard let found else { return mail.events?.connected == true ? "" : "Connect a calendar to record this answer." }
         switch found.state {
-        case .open: return found.proposes ? "Press R to reply, or change the time in the calendar." : found.update?.warning ?? ""
-        case .queued: return "Saved when you press $. Y takes it back."
+        case .open: return found.proposes ? "Press \(MailAction.reply.key) to reply, or change the time in the calendar." : found.update?.warning ?? ""
+        case .queued: return "Saved when you press \(MailAction.save.key). \(MailAction.accept.key) takes it back."
         case .recorded where found.guest.status == .waiting: return "This message doesn’t include an answer."
         case .recorded: return "Your calendar already shows this answer."
         case .replaced: return "\(name(found.guest)) sent a newer answer."
@@ -491,7 +491,7 @@ private struct InvitationCard: View {
         HStack(spacing: 10) {
             if let found, !found.proposes, found.state == .open || found.state == .queued {
                 Button { mail.clicked(message.id); mail.perform(.accept) } label: {
-                    if found.state == .queued { Label("Update guest list", systemImage: "checkmark") } else { Text("Update guest list (Y)") }
+                    if found.state == .queued { Label("Update guest list", systemImage: "checkmark") } else { Text("Update guest list (\(MailAction.accept.key))") }
                 }
                 .buttonStyle(.bordered).tint(found.state == .queued ? .deepTurquoise : nil)
                 .disabled(Stage.current == .reading)
@@ -532,7 +532,7 @@ private struct InvitationCard: View {
                     answer(.maybe, "Maybe", .maybe)
                     answer(.decline, "Decline", .decline)
                     if let queued {
-                        Text("Your reply waits until you press $. Press \(queued == .accept ? "Y" : queued == .maybe ? "M" : "N") again to take it back.")
+                        Text("Your reply waits until you press \(MailAction.save.key). Press \((queued == .accept ? MailAction.accept : queued == .maybe ? .maybe : .decline).key) again to take it back.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }

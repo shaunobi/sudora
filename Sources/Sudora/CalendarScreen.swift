@@ -17,7 +17,7 @@ struct MainScreen: View {
                     Label("Calendar", systemImage: "calendar").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden()
-                .help("Mail (⌘1) or Calendar (⌘2)")
+                .help("Mail (\(ScreenAction.mail.key)) or Calendar (\(ScreenAction.calendar.key))")
             }
         }
     }
@@ -76,7 +76,7 @@ struct CalendarScreen: View {
         .tint(.deepTurquoise)
         .preferredColorScheme(.light)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .background(CalendarKeys(calendar: calendar))
+        .background(KeyListener(press: press))
         .toolbar { tools }
         .sheet(item: $calendar.panel, onDismiss: calendar.didDismissPanel) { CalendarSheet(panel: $0, calendar: calendar).tint(.deepTurquoise) }
         .sheet(item: $mail.panel) { panel in
@@ -103,7 +103,7 @@ struct CalendarScreen: View {
         ToolbarItem(placement: .automatic) {
             if calendar.queued > 0 {
                 Button { calendar.perform(.save) } label: {
-                    Text("Save \(calendar.queued.formatted())  $").fontWeight(.semibold).foregroundStyle(Color.ink)
+                    Text("Save \(calendar.queued.formatted())  \(CalendarAction.save.key)").fontWeight(.semibold).foregroundStyle(Color.ink)
                 }
                 .buttonStyle(.borderedProminent).tint(.amber).disabled(!calendar.canPerform(.save)).help(CalendarAction.save.hint)
             }
@@ -261,36 +261,47 @@ struct CalendarScreen: View {
     private var shortcuts: some View {
         HStack(spacing: 16) {
             if calendar.editing != nil {
-                hint("⌘↩", "Queue to save")
-                hint("Esc", "Cancel")
+                KeyHint(EventAction.queue, text: "Queue to save")
+                KeyHint(EventAction.close, text: "Cancel")
             } else {
-                hint("J K", "Events")
-                hint("← →", calendar.layout.rawValue)
-                hint("T", "Today")
-                hint("C", "New")
-                hint("↩", "Edit")
-                hint("D", "Delete")
-                hint("Y M N", "Answer")
-                hint("$", "Save")
-                hint("/", "Search")
+                KeyHint(CalendarAction.next, .previous, text: "Events")
+                KeyHint(CalendarAction.back, .forward, text: calendar.layout.rawValue)
+                KeyHint(CalendarAction.today, text: "Today")
+                KeyHint(CalendarAction.new, text: "New")
+                KeyHint(CalendarAction.edit, text: "Edit")
+                KeyHint(CalendarAction.delete, text: "Delete")
+                KeyHint(CalendarAction.accept, .maybe, .decline, text: "Answer")
+                KeyHint(CalendarAction.save, text: "Save")
+                KeyHint(CalendarAction.search, text: "Search")
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { hint("1–4", "Views"); hint("U", "Updates"); hint("G", "Go to date") }
+                    HStack(spacing: 16) {
+                        KeyHint(CalendarAction.day, .week, .month, .agenda, text: "Views")
+                        KeyHint(CalendarAction.updates, text: "Updates")
+                        KeyHint(CalendarAction.goTo, text: "Go to date")
+                    }
                     Color.clear.frame(width: 0, height: 1)
                 }
             }
             Spacer()
-            if calendar.editing == nil { Button { calendar.perform(.commands) } label: { hint("⌘K", "Commands") }.buttonStyle(.plain) }
+            Button { calendar.panel = .commands } label: {
+                KeyHint(calendar.editing == nil ? CalendarAction.commands.key : EventAction.commands.key, "Commands")
+            }
+            .buttonStyle(.plain)
         }
         .font(.callout).lineLimit(1).padding(.horizontal, 16).frame(height: 38)
     }
 
-    private func hint(_ key: String, _ description: String) -> some View {
-        HStack(spacing: 5) {
-            Text(key).font(.system(.caption, design: .monospaced).weight(.medium))
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.11), in: .rect(cornerRadius: 4))
-            Text(description).foregroundStyle(.secondary)
+    private func press(_ press: KeyPress) -> Bool {
+        guard !calendar.isModal else { return false }
+        if calendar.editing != nil {
+            guard let action = EventAction.matching(press.key), let editor = calendar.editor, editor.can(action) else { return false }
+            if !press.repeating { editor.perform(action) }
+            return true
         }
+        guard !press.typing, let action = CalendarAction.matching(press.key) else { return false }
+        if action == .close, !calendar.canPerform(.close) { return !press.fullScreen }
+        if !press.repeating || action.repeatable { calendar.perform(action) }
+        return true
     }
 }
 

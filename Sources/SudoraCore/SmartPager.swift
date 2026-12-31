@@ -12,10 +12,10 @@ public enum SmartPager {
         let amount = amount(viewport.height)
         let tolerance: CGFloat = 1
         switch direction {
-        case .backward:
+        case .down:
             guard viewport.maxY + tolerance < message.maxY else { return nil }
             return min(viewport.minY + amount, message.maxY - viewport.height)
-        case .forward:
+        case .up:
             guard viewport.minY - tolerance > message.minY else { return nil }
             return max(viewport.minY - amount, message.minY)
         }

@@ -314,7 +314,7 @@ public actor MailDatabase {
             if row.replied { sorting.places[row.thread, default: []].insert(MailInbox.sent.id) }
         }
         let found: [MailInbox] = clients.map { MailInbox(id: $0, name: companies[$0] ?? $0) }
-        sorting.inboxes = [.all, .sent]
+        sorting.inboxes = [.all, .unread, .sent]
         sorting.inboxes += found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         sorting.inboxes += [.newsletters, .notifications, .other]
         return sorting
@@ -360,10 +360,9 @@ public actor MailDatabase {
         return Self.group(rows, later: folder.role == .inbox ? try later(now) : [:])
     }
 
-    public func sentThreads(besides shown: [MailThread], now: Date = .now) throws -> [MailThread] {
+    public func otherThreads(besides shown: [MailThread], now: Date = .now) throws -> [MailThread] {
         let rows = try db.rows("""
         SELECT \(Self.columns) FROM \(Self.joins) WHERE m.deleted=0 AND f.role NOT IN ('trash','junk','drafts')
-        AND m.thread IN (SELECT m.thread FROM messages m JOIN folders f ON f.id=m.folder WHERE m.deleted=0 AND f.role='sent')
         AND m.thread NOT IN (SELECT m.thread FROM messages m JOIN folders f ON f.id=m.folder WHERE m.deleted=0 AND f.role='inbox')
         ORDER BY m.date DESC
         """) { row in try Self.message(row, movable: ["other", "archive"].contains(row.text(15))) }

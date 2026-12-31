@@ -11,6 +11,16 @@ struct FreeTimes: View {
     private var known: [Availability] { people.filter { $0.source != .unknown } }
     private var next: Date? { Availability.nextTime(from: max(start, .now), length: end.timeIntervalSince(start), for: known) }
 
+    private var clashes: Bool { people.contains { !$0.clashes(start, end).isEmpty } }
+    var canUseNext: Bool { !event.guests.isEmpty && !event.start.allDay && clashes && next != nil }
+
+    func useNext() {
+        guard let next else { return }
+        let length = event.end.date.timeIntervalSince(start)
+        event.start.date = next
+        event.end.date = next.addingTimeInterval(length)
+    }
+
     private var span: Range<Date> {
         let dates = Calendar.current, day = dates.startOfDay(for: start)
         let opens = dates.date(bySettingHour: min(8, dates.component(.hour, from: start)), minute: 0, second: 0, of: day)!
@@ -23,16 +33,11 @@ struct FreeTimes: View {
             Text("Who’s free " + start.formatted(.dateTime.weekday(.wide).month().day())).font(.headline)
             hours
             ForEach(people) { person in lane(person) }
-            if people.contains(where: { !$0.clashes(start, end).isEmpty }) {
+            if clashes {
                 if let next {
-                    Button("Use \(next.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute()))") {
-                        let length = event.end.date.timeIntervalSince(start)
-                        event.start.date = next
-                        event.end.date = next.addingTimeInterval(length)
-                    }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
-                    .help(known.count == people.count ? "The next weekday time between 9 and 5 when everyone is free (⇧⌘F)"
-                          : "The next weekday time between 9 and 5 when everyone whose schedule you can see is free (⇧⌘F)")
+                    Button("Use \(next.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute())) (\(EventAction.useFreeTime.key))", action: useNext)
+                        .help(known.count == people.count ? "The next weekday time between 9 and 5 when everyone is free"
+                              : "The next weekday time between 9 and 5 when everyone whose schedule you can see is free")
                 } else { Text("No shared free time between 9 and 5 in the next two weeks.").font(.caption).foregroundStyle(.secondary) }
             }
         }

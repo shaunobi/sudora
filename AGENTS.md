@@ -8,6 +8,7 @@
 - Keep disk access, networking, parsing and model work off the UI thread. Test changes with `swift test` in both builds: set `SUDORA_STAGE` to `reading` and `full`.
 - Code that changes or sends mail goes inside `#if CHANGES`, so the `reading` build can’t contain it.
 - Add a note to `Sources/SudoraCore/Resources/whats-new.json` in the same commit as any change a person would notice. Put it under today’s date, with the newest date first, and say in plain words what they can do now. Skip fixes and internal work nobody would notice. If a change alters something already noted under today’s date, correct that note. Changing a note’s date or title shows it again to people who have read it.
+- Actions and keys are separate. `Actions.swift` lists what can be done while reading mail, writing mail, in the calendar and editing an event. `Shortcuts.swift` holds one table of keys for each. To change a shortcut, change only its table. Menus, hints and the command palette read their keys from it, so never write a key anywhere else in the app. Every action belongs in the command palette when it can be used.
 - Never put real mail, addresses or passwords in code, tests, logs or commits.
 
 ## Product rules
@@ -17,13 +18,13 @@
 - Be opinionated. Offer one workflow instead of settings that accommodate others.
 - AI is built in, with no on/off switch. Set minimum requirements instead: Apple silicon and the ability to run local models with MLX.
 - The first version has no models. It records decisions on the Mac so later models have something to learn from.
-- Threads are sorted by their newest message, unsent drafts included, with the newest on top. There is no other sorting. J and K go through a thread’s unread messages and drafts before the next thread, from the bottom of the list to the top. The open thread doesn’t move until it’s left. A thread that returns from a later date counts as new at that time.
-- Moving through mail never marks it read. U does, and pressing it again marks the message unread. A filled dot means unread and an outlined dot means read, and nothing else marks mail as read except queueing a reply to it or a forward of it.
+- Threads are sorted by their newest message, unsent drafts included, with the newest on top. There is no other sorting. Lists open at the top. J and K move down and up one thread at a time and stop at every thread. Shift+J and Shift+K stop only at threads with unread mail. The arrow keys do the same. The open thread doesn’t move until it’s left. A thread that returns from a later date counts as new at that time.
+- Moving through mail never marks it read. U does, or marks a read message unread. It always moves on: to another unread message in the thread, otherwise to the next thread in the direction the user is going. A filled dot means unread and an outlined dot means read, and nothing else marks mail as read except queueing a reply to it or a forward of it.
 - Show every message in full. Fold quoted text only when it matches an earlier message in the thread exactly. When in doubt, show it.
 - The current message is outlined in the reader and the map, because every action applies to it.
-- Think in threads. Replies and forwards stay in the thread they came from. The main list is the inbox plus threads the user started, always by date. There is no title on it and no separate place for unsent mail.
-- Mail is sorted into inboxes automatically, with no manual labels. Unread comes first and is the only one limited to unread mail. Then come Sent, companies, Newsletters, Notifications and Other, which list all their mail. Tab and Shift+Tab move between Unread, Sent and those with unread mail. Sorting never changes mail on the server.
-- The Triage list is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved, except threads pushed to a later date.
+- Think in threads. Replies and forwards stay in the thread they came from. Lists are always by date, with no title and no separate place for unsent mail.
+- Mail is sorted into inboxes automatically, with no manual labels. All comes first and holds every thread, sent and archived ones included, except Trash, Spam and Drafts. Unread is next, is where Sudora opens, and is the only one limited to unread mail. Then come Sent, companies, Newsletters, Notifications and Other, which list all their mail. Tab and Shift+Tab move between All, Unread, Sent and those with unread mail. Sorting never changes mail on the server.
+- Unread is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved.
 - P pushes a thread to a later date. When the latest message is the user’s own, sent or queued, P waits for a reply instead: the thread keeps its place in All and comes back on top of Unread if nobody replies in time. Automatic replies don’t count.
 - Changes, new messages and invitation replies reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.

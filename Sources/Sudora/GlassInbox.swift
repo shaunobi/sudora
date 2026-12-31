@@ -102,7 +102,6 @@ private struct GlassSubject: View {
     var body: some View {
         let messages = inbox.thread.messages
         let index = messages.firstIndex { $0.id == inbox.message.id } ?? 0
-        let ordinal = inbox.navigation == .readThrough ? messages.count - index : index + 1
         HStack(spacing: 12) {
             Text(inbox.thread.subject)
                 .font(.system(size: 24, weight: .semibold))
@@ -112,10 +111,11 @@ private struct GlassSubject: View {
             HStack(spacing: 6) {
                 icon(.toggleRead, inbox.message.unread ? "envelope.open" : "envelope.badge")
                 Divider().frame(height: 18)
-                Text("\(ordinal) of \(messages.count)")
+                Text("\(index + 1) of \(messages.count)")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                icon(.forward, "chevron.up")
-                icon(.backward, "chevron.down")
+                Divider().frame(height: 18)
+                icon(.up, "chevron.up")
+                icon(.down, "chevron.down")
             }
             .fixedSize()
             .padding(.vertical, 4)
@@ -143,7 +143,7 @@ private struct GlassActions: View {
 
     private var context: Bool { inbox.contextAnchorID != nil }
 
-    private var pageAction: MailAction { reader.moreBelow ? .pageDown : inbox.heading == .forward ? .forward : .backward }
+    private var pageAction: MailAction { reader.moreBelow ? .pageDown : inbox.heading == .up ? .up : .down }
 
     private var pageLabel: String {
         if reader.moreBelow { return "Read more" }
@@ -175,7 +175,7 @@ private struct GlassActions: View {
             historyButton(.newer, "Newer", "chevron.right")
             if context {
                 Divider().frame(height: 16)
-                historyButton(.returnToAnchor, "Return", "arrow.uturn.backward")
+                historyButton(.goBack, "Return", "arrow.uturn.backward")
             }
         }
         .padding(.horizontal, 10)
@@ -201,10 +201,10 @@ private struct GlassActions: View {
             Button { mail.perform(.pageUp) } label: {
                 Label("Page up", systemImage: "arrow.up.to.line").labelStyle(.iconOnly)
             }
-            .disabled(!reader.moreAbove && !inbox.canPage(.forward))
+            .disabled(!reader.moreAbove && !inbox.canPage(.up))
             .help(MailAction.pageUp.hint)
             Button { mail.perform(pageAction) } label: {
-                Label(pageLabel, systemImage: reader.moreBelow ? "arrow.down.to.line" : inbox.heading == .forward ? "chevron.up" : "chevron.down")
+                Label(pageLabel, systemImage: reader.moreBelow ? "arrow.down.to.line" : inbox.heading == .up ? "chevron.up" : "chevron.down")
             }
             .disabled(!reader.moreBelow && !inbox.canStep(inbox.heading))
             .help(pageAction.hint)

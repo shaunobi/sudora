@@ -7,6 +7,12 @@ struct Choice: Identifiable {
     let detail: String
     var enabled = true
     let act: @MainActor () -> Void
+
+    @MainActor static func list<A: KeyedAction>(_ all: A.Type, where fits: (A) -> Bool, act: @escaping @MainActor (A) -> Void) -> [Choice] {
+        A.allCases.filter { fits($0) && $0.title != MailAction.commands.title }.map { action in
+            Choice(id: action.title, title: action.title, detail: action.shortcut) { act(action) }
+        }
+    }
 }
 
 @MainActor
@@ -75,9 +81,16 @@ struct CommandChooser: View {
     @ObservedObject var mail: MailStore
 
     var body: some View {
-        Chooser(prompt: "Find a command", choices: MailAction.allCases.map { action in
-            Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: mail.enabled(action)) { mail.choose(action) }
-        }) { mail.panel = nil }
+        Chooser(prompt: "Find a command", choices: choices) { mail.panel = nil }
+    }
+
+    private var choices: [Choice] {
+        let actions: [Choice] = if mail.editor != nil {
+            Choice.list(WritingAction.self, where: { mail.writer?.canPerform($0) == true }) { action in mail.choose { mail.perform(action) } }
+        } else {
+            Choice.list(MailAction.self, where: mail.enabled) { action in mail.choose { mail.perform(action) } }
+        }
+        return actions + Choice.list(ScreenAction.self, where: { $0 == .calendar }) { _ in mail.choose { mail.events?.switchTo(mail: false) } }
     }
 }
 
@@ -120,7 +133,7 @@ struct FolderChooser: View {
     @ObservedObject var mail: MailStore
 
     private var inboxes: [Choice] {
-        mail.inboxes.filter { ![.all, .sent].contains($0) }.map { inbox in
+        mail.inboxes.filter { ![.all, .unread, .sent].contains($0) }.map { inbox in
             let unread = mail.unread[inbox.id] ?? 0
             return Choice(id: "inbox " + inbox.id, title: inbox.name, detail: unread > 0 ? "\(unread.formatted()) unread" : "") {
                 mail.panel = nil
@@ -164,7 +177,7 @@ struct WhatsNewPanel: View {
             .frame(maxHeight: 440)
             .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("To see this again, press ⌘K and choose “\(MailAction.whatsNew.title)”.")
+                Text("To see this again, press \(MailAction.commands.key) and choose “\(MailAction.whatsNew.title)”.")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("Done", action: done).keyboardShortcut(.defaultAction)

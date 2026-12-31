@@ -239,4 +239,9 @@ final class FormatTests: XCTestCase {
         let picture = #"{"id":"a@b","file":{"url":"file:///tmp/a.png","type":"image/png"}}"#
         XCTAssertNil(try JSONDecoder().decode(Quote.Picture.self, from: Data(picture.utf8)).width)
     }
+
+    func testReplyPrefixesAreLeftOutOfSubjects() {
+        for subject in ["Plan", "Re: Plan", "RE:Fwd: re : Plan ", "AW: WG: Fw: Plan", "Re[2]: Plan"] { XCTAssertEqual(Outgoing.bare(subject), "Plan", subject) }
+        for subject in ["Note: Plan", "Re[x]: Plan", "Review: Re: Plan"] { XCTAssertEqual(Outgoing.bare(subject), subject) }
+    }
 }

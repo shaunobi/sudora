@@ -26,9 +26,11 @@ struct CalendarSheet: View {
     }
 
     private var commands: [Choice] {
-        var choices: [Choice] = CalendarAction.allCases.map { action in
-            Choice(id: action.title, title: action.title, detail: action.shortcut, enabled: calendar.canPerform(action)) { calendar.choose { calendar.perform(action) } }
+        let mail = Choice.list(ScreenAction.self, where: { $0 == .mail }) { _ in calendar.choose { calendar.switchTo(mail: true) } }
+        if calendar.editing != nil {
+            return Choice.list(EventAction.self, where: { calendar.editor?.can($0) == true }) { action in calendar.choose { calendar.editor?.perform(action) } } + mail
         }
+        var choices = Choice.list(CalendarAction.self, where: calendar.canPerform) { action in calendar.choose { calendar.perform(action) } } + mail
         choices.append(Choice(id: "connect", title: "Connect a calendar account…", detail: "") { calendar.choose { calendar.panel = .connect } })
         for other in calendar.others {
             choices.append(Choice(id: other.id, title: "Disconnect \(other.user)", detail: "") { calendar.choose { calendar.disconnect(other) } })

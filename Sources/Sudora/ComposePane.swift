@@ -22,6 +22,8 @@ struct ComposePane: View {
                 writing.save = { mail.savePicture($0, in: draft.id) }
                 writing.addToQuote = { draft.quote?.pictures.append($0) }
                 writing.attach = add
+                writing.act = act
+                mail.writer = writing
             }
             .task {
                 guard draft.to.isEmpty else { return }
@@ -35,6 +37,16 @@ struct ComposePane: View {
             .fileImporter(isPresented: $choosing, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 if case .success(let files) = result { add(files) }
             }
+    }
+
+    private func act(_ action: WritingAction) {
+        switch action {
+        case .queue: queue()
+        case .close: escape()
+        case .attach: choosing = true
+        case .delete: mail.question = .discard(draft)
+        default: break
+        }
     }
 
     private func add(_ files: [URL]) {
@@ -102,24 +114,22 @@ struct ComposePane: View {
             if writing.link != nil { linkField }
             Divider()
             HStack(spacing: 12) {
-                Button { choosing = true } label: { Label("Attach…", systemImage: "paperclip") }
-                    .keyboardShortcut("a", modifiers: [.command, .shift])
-                Button("Delete") { mail.question = .discard(draft) }
+                Button { act(.attach) } label: { Label("Attach…", systemImage: "paperclip") }.help(WritingAction.attach.hint)
+                Button("Delete") { act(.delete) }
                 Divider().frame(height: 18)
                 HStack(spacing: 2) {
-                    format("Bold (⌘B)", "bold", writing.marks.contains(.bold)) { writing.toggle(.bold) }
-                    format("Italic (⌘I)", "italic", writing.marks.contains(.italic)) { writing.toggle(.italic) }
-                    format("Underline (⌘U)", "underline", writing.marks.contains(.underline)) { writing.toggle(.underline) }
-                    format("Bulleted list (⇧⌘8)", "list.bullet", writing.list == .bullet) { writing.toggle(.bullet) }
-                    format("Numbered list (⇧⌘7)", "list.number", writing.list == .number) { writing.toggle(.number) }
-                    format("Link (⌘K)", "link", writing.link != nil) { writing.editLink() }
+                    format(.bold, "bold", writing.marks.contains(.bold))
+                    format(.italic, "italic", writing.marks.contains(.italic))
+                    format(.underline, "underline", writing.marks.contains(.underline))
+                    format(.bullets, "list.bullet", writing.list == .bullet)
+                    format(.numbers, "list.number", writing.list == .number)
+                    format(.link, "link", writing.link != nil)
                 }
                 Spacer()
-                Button("Close", action: escape).keyboardShortcut(.cancelAction)
-                Button("Queue to send (⌘↩)", action: queue)
+                Button("Close") { act(.close) }.help(WritingAction.close.hint)
+                Button("Queue to send (\(WritingAction.queue.key))") { act(.queue) }
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("The message waits here until you press $ to send it.")
+                    .help("The message waits here until you press \(MailAction.save.key) to send it.")
             }
             .padding(14)
         }
@@ -127,14 +137,14 @@ struct ComposePane: View {
         .dropDestination(for: URL.self) { files, _ in add(files); return true }
     }
 
-    private func format(_ name: String, _ symbol: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
+    private func format(_ action: WritingAction, _ symbol: String, _ on: Bool) -> some View {
+        Button { writing.perform(action) } label: {
             Image(systemName: symbol).frame(width: 28, height: 24)
                 .background(on ? Color.paleTurquoise : .clear, in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
-        .help(name).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+        .help(action.hint).accessibilityLabel(action.title).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var linkField: some View {

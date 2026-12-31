@@ -285,7 +285,7 @@ struct EventEditor: View {
                     }
                     .disabled(!hosted)
                     if hosted { guests }
-                    if !event.guests.isEmpty, !event.start.allDay, !people.isEmpty { FreeTimes(event: $edit.event, people: people) }
+                    if !event.guests.isEmpty, !event.start.allDay, !people.isEmpty { freeTimes }
                     reminders
                     Picker("Calendar", selection: $edit.calendar) {
                         ForEach(calendar.writable) { Text($0.name).tag($0.url) }
@@ -303,14 +303,15 @@ struct EventEditor: View {
             if let problem { Label(problem, systemImage: "xmark.octagon.fill").foregroundStyle(Color.rose).padding(.horizontal, 16).padding(.vertical, 6) }
             Divider()
             HStack {
-                Button("Cancel") { if suggestions.isEmpty { calendar.editing = nil } else { suggestions = [] } }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { perform(.close) }.help(EventAction.close.hint)
                 Spacer()
-                Button("Queue to save (⌘↩)", action: finish)
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
-                    .help("The event waits here until you press $ to save it and send any invitations.")
+                Button("Queue to save (\(EventAction.queue.key))") { perform(.queue) }
+                    .buttonStyle(.borderedProminent)
+                    .help("The event waits here until you press \(CalendarAction.save.key) to save it and send any invitations.")
             }
             .padding(14)
         }
+        .onAppear { calendar.editor = (can: { $0 != .useFreeTime || freeTimes.canUseNext }, perform: perform) }
         .task {
             for delay in [0, 60, 200] {
                 try? await Task.sleep(for: .milliseconds(delay))
@@ -330,6 +331,17 @@ struct EventEditor: View {
             let day = Calendar.current.startOfDay(for: event.start.date)
             let found = await calendar.availability(of: calendar.others(event), in: day..<day.addingTimeInterval(15 * 86400), except: event.uid)
             if !Task.isCancelled { people = found }
+        }
+    }
+
+    private var freeTimes: FreeTimes { FreeTimes(event: $edit.event, people: people) }
+
+    private func perform(_ action: EventAction) {
+        switch action {
+        case .queue: finish()
+        case .close: if suggestions.isEmpty { calendar.editing = nil } else { suggestions = [] }
+        case .useFreeTime: freeTimes.useNext()
+        case .commands: calendar.panel = .commands
         }
     }
 

@@ -101,6 +101,7 @@ final class WritingController: ObservableObject {
     var save: ((PastedPicture) -> Quote.Picture?)?
     var addToQuote: ((Quote.Picture) -> Void)?
     var attach: (([URL]) -> Void)?
+    var act: ((WritingAction) -> Void)?
 
     private var inQuote: Bool { page.map { $0.window?.firstResponder === $0 } ?? false }
 
@@ -187,25 +188,25 @@ final class WritingController: ObservableObject {
         return try? await page.callAsyncJavaScript("return window.pending ? pending() : null", in: nil, contentWorld: .defaultClient) as? String
     }
 
-    func perform(_ event: NSEvent) -> Bool {
-        guard let key = MailKey(event: event), key.command, !key.option else { return false }
+    private var inText: Bool { inQuote || view.map { $0.window?.firstResponder === $0 } ?? false }
+
+    func canPerform(_ action: WritingAction) -> Bool { !action.formats || inText }
+
+    func perform(_ action: WritingAction) {
         let undo = inQuote ? page?.undoManager : view?.undoManager
-        switch (key.key, key.shift) {
-        case ("B", false): toggle(.bold)
-        case ("I", false): toggle(.italic)
-        case ("U", false): toggle(.underline)
-        case ("X", true): toggle(.strike)
-        case ("7", true), ("&", true): toggle(.number)
-        case ("8", true), ("*", true): toggle(.bullet)
-        case ("K", false): editLink()
-        case ("V", false):
-            if inQuote { return insert(from: .general) }
-            view?.paste(nil)
-        case ("Z", false): undo?.undo()
-        case ("Z", true): undo?.redo()
-        default: return false
+        switch action {
+        case .bold: toggle(.bold)
+        case .italic: toggle(.italic)
+        case .underline: toggle(.underline)
+        case .strike: toggle(.strike)
+        case .bullets: toggle(.bullet)
+        case .numbers: toggle(.number)
+        case .link: editLink()
+        case .paste: if !inQuote { view?.paste(nil) } else if !insert(from: .general) { page?.pasteText() }
+        case .undo: undo?.undo()
+        case .redo: undo?.redo()
+        case .queue, .close, .attach, .delete, .commands: act?(action)
         }
-        return true
     }
 }
 
@@ -608,10 +609,5 @@ final class WritingText: NSTextView {
     override func moveRight(_ sender: Any?) {
         if selectedRange() == NSRange(location: textStorage!.length, length: 0), controller?.enterQuote() == true { return }
         super.moveRight(sender)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, controller?.perform(event) == true { return true }
-        return super.performKeyEquivalent(with: event)
     }
 }

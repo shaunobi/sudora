@@ -74,7 +74,7 @@ import SudoraCore
     func reveal(_ id: String, at target: Landing, beside neighbor: Inbox.Direction? = nil) {
         var edge: CGFloat?
         if let neighbor, let g = geometry() {
-            edge = min(g.viewport.height, max(0, (neighbor == .backward ? g.message.maxY : g.message.minY) - g.top))
+            edge = min(g.viewport.height, max(0, (neighbor == .down ? g.message.maxY : g.message.minY) - g.top))
         }
         stopGliding()
         landing = (id, target, edge)
@@ -169,8 +169,8 @@ import SudoraCore
             }
         }
         guard let current = geometry() else { return }
-        let above = destination(.forward, current) != nil
-        let below = destination(.backward, current) != nil
+        let above = destination(.up, current) != nil
+        let below = destination(.down, current) != nil
         if moreAbove != above { moreAbove = above }
         if moreBelow != below { moreBelow = below }
         guard rowID != nil else { return }
@@ -229,16 +229,9 @@ import SudoraCore
         scroll(to: y - g.viewport.height / 2)
     }
 
-    func scroll(_ action: MailAction) {
+    func page(_ direction: Inbox.Direction) {
         guard let g = geometry() else { return }
-        let page = [.freePageDown, .freePageUp, .listPageDown, .listPageUp].contains(action)
-        let up = [.up, .freePageUp, .listUp, .listPageUp].contains(action)
-        guard rowID != nil else {
-            let amount: CGFloat = page ? max(36, g.viewport.height - 46) : 36
-            return scroll(to: g.top + (up ? -amount : amount))
-        }
-        let amount = page ? SmartPager.amount(g.viewport.height) : 36
-        glide(to: (glide?.end ?? g.top) + (up ? -amount : amount), over: page ? 0.3 : 0.12)
+        glide(to: (glide?.end ?? g.top) + CGFloat(direction.rawValue) * SmartPager.amount(g.viewport.height))
     }
 
     private func destination(_ direction: Inbox.Direction, _ g: Geometry) -> CGFloat? {
@@ -283,86 +276,4 @@ struct ScrollProbe: NSViewRepresentable {
         view.messageID = messageID
         handle.attach(view, id: messageID)
     }
-}
-
-extension MailKey {
-    init?(event: NSEvent) {
-        let flags = event.modifierFlags
-        guard !flags.contains(.control) else { return nil }
-        let key: String
-        switch event.keyCode {
-        case 125: key = "↓"
-        case 126: key = "↑"
-        case 121: key = "Page Down"
-        case 116: key = "Page Up"
-        case 36, 76: key = "↩"
-        case 51, 117: key = "⌫"
-        case 115: key = "Home"
-        case 119: key = "End"
-        case 53: key = "Esc"
-        case 48: key = "Tab"
-        default:
-            if let symbol = event.characters, "?$!/[]".contains(symbol), symbol.count == 1, flags.intersection([.command, .option]).isEmpty {
-                self.init(symbol)
-                return
-            }
-            guard let letter = event.charactersIgnoringModifiers, letter.count == 1 else { return nil }
-            key = letter.uppercased()
-        }
-        self.init(key, shift: flags.contains(.shift), option: flags.contains(.option),
-                  command: flags.contains(.command))
-    }
-}
-
-struct MailKeys: NSViewRepresentable {
-    let mail: MailStore
-
-    final class Listener: NSView {
-        weak var mail: MailStore?
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            stop()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard self?.consume(event) == true else { return event }
-                return nil
-            }
-        }
-
-        func stop() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        private func consume(_ event: NSEvent) -> Bool {
-            guard let mail, let window, window.isKeyWindow, window === event.window,
-                  window.attachedSheet == nil, !mail.isModal,
-                  NSApp.modalWindow == nil else { return false }
-            if let editor = window.firstResponder as? NSTextView,
-               editor.isEditable || editor.hasMarkedText() { return false }
-            if (window.firstResponder as? DesignedMail.Page)?.editable == true { return false }
-            if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return false }
-            guard let key = MailKey(event: event),
-                  let action = MailAction.matching(key) else { return false }
-            if [.nextInbox, .previousInbox].contains(action) && !mail.canPerform(action) { return false }
-            if [.returnToAnchor, .edit].contains(action) && !mail.canPerform(action) {
-                return mail.editor == nil && !window.styleMask.contains(.fullScreen)
-            }
-            let late = ProcessInfo.processInfo.systemUptime - event.timestamp > 0.05
-            if !event.isARepeat || action.repeatable && !late { mail.perform(action, repeating: event.isARepeat) }
-            return true
-        }
-    }
-
-    func makeNSView(context: Context) -> Listener {
-        let view = Listener()
-        view.mail = mail
-        return view
-    }
-    func updateNSView(_ view: Listener, context: Context) { view.mail = mail }
-    static func dismantleNSView(_ view: Listener, coordinator: ()) { view.stop() }
 }

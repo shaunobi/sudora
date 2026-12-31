@@ -61,6 +61,7 @@ import UserNotifications
     @Published var selection: Occurrence?
     @Published var update: CalendarUpdate?
     @Published var editing: Editing?
+    var editor: (can: @MainActor (EventAction) -> Bool, perform: @MainActor (EventAction) -> Void)?
     @Published var panel: Panel?
     @Published var problem: String?
     @Published var searching = false

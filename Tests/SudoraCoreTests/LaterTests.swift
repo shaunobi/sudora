@@ -93,12 +93,12 @@ final class LaterTests: XCTestCase {
 
         try await database.wait(forReplyTo: "m2", answering: "m1", until: until)
         try await database.insert([arrival(2, minutesAgo: 0, sent: true, thread: "new")], into: folders[1].id, freshSince: .distantPast)
-        var found = try await database.sentThreads(besides: [])
+        var found = try await database.otherThreads(besides: [])
         XCTAssertEqual(found.map(\.later), [.waiting(until: until)], "The mark is there as soon as the sent copy is.")
-        found = try await database.sentThreads(besides: [], now: until)
+        found = try await database.otherThreads(besides: [], now: until)
         XCTAssertEqual(found.map(\.returned), [until])
         try await database.wait(forReplyTo: "m2", answering: nil, until: nil)
-        found = try await database.sentThreads(besides: [])
+        found = try await database.otherThreads(besides: [])
         XCTAssertEqual(found.map(\.later), [nil])
     }
 
@@ -113,7 +113,7 @@ final class LaterTests: XCTestCase {
             try await database.push(thread, until: .now.addingTimeInterval(due ? -60 : 3600), forReply: true)
             let change = QueuedChange(folder: folders[0].id, key: "m1", subject: "", name: "", address: "", unread: nil, move: move)
             try await database.applied(change)
-            let left = try await database.sentThreads(besides: [])
+            let left = try await database.otherThreads(besides: [])
             XCTAssertEqual(left[0].later != nil, kept, "\(move) \(due)")
         }
     }
@@ -130,10 +130,9 @@ final class LaterTests: XCTestCase {
         let read = try XCTUnwrap(rows.lastIndex { !$0.messages.contains(where: \.unread) })
         rows[read].later = .returned(.distantFuture)
         var list = UnreadFilter()
-        var inbox = try XCTUnwrap(Inbox(threads: list.threads(rows), unreadOnly: true))
+        var inbox = try XCTUnwrap(Inbox(threads: list.threads(rows)))
         XCTAssertEqual(inbox.threads[0].id, rows[read].id)
-        while inbox.step(.forward) {}
-        XCTAssertEqual(inbox.thread.id, rows[read].id, "K reaches it even though it’s read.")
+        XCTAssertEqual(inbox.thread.id, rows[read].id)
         inbox.settleReturned()
         XCTAssertNil(inbox.thread.later)
         XCTAssertFalse(inbox.thread.queued)
@@ -144,13 +143,14 @@ final class LaterTests: XCTestCase {
         let id = try XCTUnwrap(rows.firstIndex { $0.id == "contract" })
         rows[id].later = .pushed(until: .distantFuture)
         var list = UnreadFilter()
-        var inbox = try XCTUnwrap(Inbox(threads: list.threads(rows), unreadOnly: true))
+        var inbox = try XCTUnwrap(Inbox(threads: list.threads(rows)))
+        inbox.moveToEnd(.down)
         XCTAssertEqual(inbox.message.id, "training-1")
         inbox.decide(.delete)
         XCTAssertNotEqual(inbox.thread.id, "contract", "Deleting moves on to a thread that hasn’t been handled.")
-        XCTAssertTrue(inbox.step(.backward))
+        XCTAssertTrue(inbox.step(.down))
         XCTAssertEqual(inbox.thread.id, "contract", "J goes back to the pushed thread.")
-        XCTAssertTrue(inbox.step(.backward))
+        XCTAssertTrue(inbox.step(.down))
         XCTAssertEqual(inbox.message.id, "training-1")
     }
 

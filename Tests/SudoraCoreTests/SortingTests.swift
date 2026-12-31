@@ -49,8 +49,8 @@ final class SortingTests: XCTestCase {
         received += exchange(with: "kim@studio.example")
         received.append(mail("once", from: "ann@stranger.example", to: own, daysAgo: 1))
         let (sorting, threads, _) = try await sort(received)
-        XCTAssertEqual(sorting.inboxes.map(\.name), ["All", "Sent", "Atlas Roofing", "Newsletters", "Notifications", "Other"])
-        let client = threads.filter { sorting.holds($0.id, in: sorting.inboxes[2]) }
+        XCTAssertEqual(sorting.inboxes.map(\.name), ["All", "Unread", "Sent", "Atlas Roofing", "Newsletters", "Notifications", "Other"])
+        let client = threads.filter { sorting.holds($0.id, in: sorting.inboxes[3]) }
         XCTAssertEqual(client.count, 4)
         XCTAssertTrue(client.allSatisfy { sorting.holds($0.id, in: .sent) }, "A thread you answered is also in Sent.")
     }
@@ -67,34 +67,41 @@ final class SortingTests: XCTestCase {
         for i in 0..<12 { received.append(mail("report-\(i)", from: "reports@studio.example", to: own, daysAgo: 1)) }
         let (sorting, threads, _) = try await sort(received)
         func count(_ inbox: MailInbox) -> Int { threads.count { sorting.holds($0.id, in: inbox) } }
-        XCTAssertEqual([MailInbox.all, .sent, .newsletters, .notifications, .other].map(count), [21, 4, 1, 14, 6])
+        XCTAssertEqual([MailInbox.all, .unread, .sent, .newsletters, .notifications, .other].map(count), [21, 21, 4, 1, 14, 6])
         XCTAssertEqual(sorting.unread(in: threads)[MailInbox.other.id], 6)
-        XCTAssertEqual(sorting.occupied(by: [], keeping: .other), [.all, .sent, .other])
+        XCTAssertEqual(sorting.occupied(by: [], keeping: .other), [.all, .unread, .sent, .other])
     }
 
-    func testSentHoldsAnsweredThreadsThatLeftTheInbox() async throws {
+    func testAllAndSentHoldThreadsThatLeftTheInbox() async throws {
         let elena = "elena@atlasroofing.example"
         let received: [Arrival] = [mail("kept", from: elena, to: own, daysAgo: 3), mail("kept", from: own, to: elena, daysAgo: 2),
                                    mail("gone", from: elena, to: own, daysAgo: 5), mail("gone", from: own, to: elena, daysAgo: 4)]
+        let filed = mail("filed", from: elena, to: own, daysAgo: 6)
         var (sorting, _, database) = try await sort(received.filter { $0.key != "m3" })
+        try await database.setFolders([("INBOX", "Inbox", .inbox), ("Sent", "Sent", .sent), ("Work", "Work", .other), ("Trash", "Trash", .trash)])
+        for folder in try await database.folders() where [.other, .trash].contains(folder.role) {
+            try await database.insert([folder.role == .other ? filed : mail("trashed", from: elena, to: own, daysAgo: 7)], into: folder.id, freshSince: .distantPast)
+        }
         let folders = try await database.folders()
         let main = try await database.threads(in: folders[0])
-        let sent = try await database.sentThreads(besides: main)
+        let sent = try await database.otherThreads(besides: main)
         XCTAssertEqual(main.count, 1, "An answered thread that left the inbox isn’t in the main list.")
-        XCTAssertEqual(sent.map { $0.messages.map(\.id) }, [["m4"]])
-        sorting.sentOnly = Set(sent.map(\.id))
-        XCTAssertTrue((main + sent).allSatisfy { sorting.holds($0.id, in: .sent) })
-        XCTAssertFalse(sorting.holds(sent[0].id, in: .all))
+        XCTAssertEqual(sent.map { $0.messages.map(\.id) }, [["m4"], ["m5"]], "Mail in other folders is there, but not Trash.")
+        sorting.outside = Set(sent.map(\.id))
+        XCTAssertEqual((main + sent).map { sorting.holds($0.id, in: .sent) }, [true, true, false])
+        XCTAssertTrue(sent.allSatisfy { sorting.holds($0.id, in: .all) && !sorting.holds($0.id, in: .unread) })
+        let unread = sorting.unread(in: main + sent)
+        XCTAssertEqual([unread["all"], unread["unread"]], [2, 1], "Unread counts only the inbox.")
     }
 
     func testSavedMailIsSortedOnce() async throws {
         let (_, _, database) = try await sort([mail("receipt", from: "no-reply@shop.example", to: own, daysAgo: 1)])
         try await database.set("sorting", 0)
         let before = try await database.sorting(own: own)
-        XCTAssertEqual(before.inboxes, [.all])
+        XCTAssertEqual(before.inboxes, [.all, .unread])
         try await database.sortSavedMail()
         let after = try await database.sorting(own: own)
-        XCTAssertEqual(after.inboxes.count, 5)
+        XCTAssertEqual(after.inboxes.count, 6)
         XCTAssertEqual(after.places.values.first, [MailInbox.notifications.id])
     }
 

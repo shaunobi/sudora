@@ -133,10 +133,7 @@ struct DesignedMail: NSViewRepresentable {
 
         func run(_ script: String) { evaluateJavaScript(script, in: nil, in: .defaultClient) }
 
-        override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            if editable, window?.firstResponder === self, controller?.perform(event) == true { return true }
-            return super.performKeyEquivalent(with: event)
-        }
+        func pasteText() { NSApp.sendAction(#selector(NSText.paste(_:)), to: self, from: nil) }
 
         override func mouseDown(with event: NSEvent) {
             clicked?()
