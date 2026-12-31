@@ -3,6 +3,10 @@
     "date": "2026-12-31",
     "notes": [
       {
+        "title": "Bold means unread",
+        "text": "In the list, names and subjects are bold only while a thread has unread mail. They turn regular as soon as you mark it read."
+      },
+      {
         "title": "Sync before you quit",
         "text": "If changes are waiting when you quit, Sudora asks whether to sync them first. Press Return to quit without syncing, and they wait on your Mac. The Save button is now called “$ sync” and shows when it’s working."
       },

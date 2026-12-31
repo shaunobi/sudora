@@ -179,13 +179,14 @@ struct ThreadRow: View {
     var body: some View {
         let latest = thread.messages[0]
         let detail = selected ? Color.ink.opacity(0.85) : Color.secondary
+        let weight = thread.messages.contains(where: \.unread) ? Font.Weight.semibold : .regular
         HStack(alignment: .top, spacing: 10) {
             Initials(name: latest.name, size: 34)
                 .background(selected ? Color.white : Color.clear, in: Circle())
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(latest.sent ? "Me" : latest.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 14, weight: weight))
                     Spacer(minLength: 1)
                     Indicators(messages: thread.messages, selected: selected, counting: true)
                     Text(MailDate.label(latest.date))
@@ -193,7 +194,7 @@ struct ThreadRow: View {
                 }
                 HStack(spacing: 5) {
                     Text(thread.subject)
-                        .font(.system(size: 13, weight: thread.messages.contains(where: \.unread) ? .semibold : .regular))
+                        .font(.system(size: 13, weight: weight))
                         .strikethrough(thread.move == .delete)
                     if thread.messages.count > 1 {
                         Text(thread.messages.count.description)
