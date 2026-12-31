@@ -59,7 +59,8 @@ enum MailPanel: Identifiable {
     @Published private(set) var readings: [String: Reading] = [:]
     @Published private(set) var quotesShown: Set<String> = []
     @Published private var imagesAllowed: Set<String> = []
-    @Published private var imageSenders: Set<String> = []
+    @Published private(set) var signature = Signature()
+    @Published private(set) var imageSenders: Set<String> = []
     @Published private(set) var status = ""
     @Published private var changed = 0
     @Published private(set) var busy = false
@@ -150,6 +151,7 @@ enum MailPanel: Identifiable {
             }
             calendar = try await database.value("calendar")
             imageSenders = try await database.value("imageSenders") ?? []
+            signature = try await database.value("signature") ?? Signature()
             let news = try await database.unread(ReleaseNotes.all)
             if !news.isEmpty, panel == nil, editing == nil { panel = .whatsNew(news) }
             guard let settings: AccountSettings = try await database.value("account") else {
@@ -230,7 +232,7 @@ enum MailPanel: Identifiable {
             try? FileManager.default.removeItem(at: Self.attachments)
             (settings, calendar, folder, folders, drafts) = (nil, nil, nil, [], [])
             (changed, status) = (0, "")
-            (imageSenders, imagesAllowed) = ([], [])
+            (imageSenders, imagesAllowed, signature) = ([], [], Signature())
             forgetMail()
             NSApp.dockTile.badgeLabel = nil
             phase = .setup
@@ -701,11 +703,29 @@ enum MailPanel: Identifiable {
     func alwaysShowImages(_ message: MailMessage) {
         let sender = message.address.lowercased()
         if imageSenders.remove(sender) == nil { imageSenders.insert(sender) } else { imagesAllowed.remove(message.id) }
+        saveImageSenders()
+    }
+
+    func stopImages(from sender: String) {
+        imageSenders.remove(sender)
+        saveImageSenders()
+    }
+
+    private func saveImageSenders() {
         let senders = imageSenders
         guard phase == .ready else { return }
         pending = Task { [pending] in
             await pending?.value
             do { try await database?.set("imageSenders", senders) } catch { problem = "The sender couldn’t be saved. " + error.localizedDescription }
+        }
+    }
+
+    func sign(with new: Signature) {
+        guard new != signature else { return }
+        signature = new
+        pending = Task { [pending] in
+            await pending?.value
+            do { try await database?.set("signature", new) } catch { problem = "The signature couldn’t be saved. " + error.localizedDescription }
         }
     }
 
@@ -1068,7 +1088,10 @@ enum MailPanel: Identifiable {
         settle()
         var draft = draft
         guard [.writing, .waiting].contains(draft.status), !busy || draft.status == .writing else { return }
-        if !drafts.contains(where: { $0.id == draft.id }) { drafts.insert(draft, at: 0) }
+        if !drafts.contains(where: { $0.id == draft.id }) {
+            if !signature.isEmpty { draft.signature = signature }
+            drafts.insert(draft, at: 0)
+        }
         if draft.status == .waiting, draft.answer == nil {
             draft.state = .writing
             keep(draft)

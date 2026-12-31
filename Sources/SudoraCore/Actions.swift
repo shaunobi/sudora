@@ -11,10 +11,16 @@ extension KeyedAction {
 }
 
 public enum ScreenAction: KeyedAction {
-    case mail, calendar
+    case mail, calendar, settings
 
     public static var keys: [Self: [String]] { Shortcuts.screens }
-    public var title: String { self == .mail ? "Go to mail" : "Go to calendar" }
+    public var title: String {
+        switch self {
+        case .mail: "Go to mail"
+        case .calendar: "Go to calendar"
+        case .settings: "Settings…"
+        }
+    }
 }
 
 public enum MailAction: KeyedAction {

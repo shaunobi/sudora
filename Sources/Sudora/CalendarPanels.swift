@@ -26,7 +26,7 @@ struct CalendarSheet: View {
     }
 
     private var commands: [Choice] {
-        let mail = Choice.list(ScreenAction.self, where: { $0 == .mail }) { _ in calendar.choose { calendar.switchTo(mail: true) } }
+        let mail = Choice.list(ScreenAction.self, where: { $0 != .calendar && calendar.can($0) }) { action in calendar.choose { calendar.perform(action) } }
         if calendar.editing != nil {
             return Choice.list(EventAction.self, where: { calendar.editor?.can($0) == true }) { action in calendar.choose { calendar.editor?.perform(action) } } + mail
         }

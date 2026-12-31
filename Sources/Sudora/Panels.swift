@@ -90,7 +90,7 @@ struct CommandChooser: View {
         } else {
             Choice.list(MailAction.self, where: mail.enabled) { action in mail.choose { mail.perform(action) } }
         }
-        return actions + Choice.list(ScreenAction.self, where: { $0 == .calendar }) { _ in mail.choose { mail.events?.switchTo(mail: false) } }
+        return actions + Choice.list(ScreenAction.self, where: { $0 != .mail && mail.events?.can($0) == true }) { action in mail.choose { mail.events?.perform(action) } }
     }
 }
 
@@ -148,6 +148,20 @@ struct FolderChooser: View {
         } + mail.drafts.filter { [.writing, .waiting].contains($0.status) }.map { draft in
             Choice(id: draft.id.uuidString, title: draft.subject.isEmpty ? "(No subject)" : draft.subject, detail: draft.status == .waiting ? "Waiting to send" : "Unsent draft") { mail.write(draft) }
         }) { mail.panel = nil }
+    }
+}
+
+extension MailStore {
+    func alert(_ question: Question) -> Alert {
+        switch question {
+        case .removeAccount:
+            Alert(title: Text("Remove the account from this Mac?"),
+                  message: Text("This erases the downloaded mail, drafts, signature, unsynced changes and decision history on this Mac. Mail on the server isn’t touched."),
+                  primaryButton: .destructive(Text("Remove")) { self.removeAccount() }, secondaryButton: .cancel())
+        case .discard(let draft):
+            Alert(title: Text("Delete this unsent message?"), message: Text("It can’t be recovered."),
+                  primaryButton: .destructive(Text("Delete")) { self.remove(draft) }, secondaryButton: .cancel())
+        }
     }
 }
 

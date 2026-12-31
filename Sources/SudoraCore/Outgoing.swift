@@ -19,6 +19,7 @@ public struct Draft: Codable, Identifiable, Hashable, Sendable {
     public var subject = ""
     public var body = ""
     public var rich: Writing?
+    public var signature: Signature?
     public var quote: Quote?
     public var files: [File] = []
     public var inReplyTo: String?

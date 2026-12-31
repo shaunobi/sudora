@@ -1,6 +1,6 @@
 enum Shortcuts {
     static let screens: [ScreenAction: [String]] = [
-        .mail: ["⌘1"], .calendar: ["⌘2"]
+        .mail: ["⌘1"], .calendar: ["⌘2"], .settings: ["⌘,"]
     ]
 
     static let mail: [MailAction: [String]] = [

@@ -3,6 +3,10 @@
     "date": "2026-12-31",
     "notes": [
       {
+        "title": "Settings and your signature",
+        "text": "Press ⌘, to see your account, calendar accounts and the senders whose images always load, and to write a signature as formatted text or your own HTML. It’s added to new messages, replies and forwards, below what you write and above the quoted message. Choose “Leave out” to send a message without it."
+      },
+      {
         "title": "Bold means unread",
         "text": "In the list, names and subjects are bold only while a thread has unread mail. They turn regular as soon as you mark it read."
       },

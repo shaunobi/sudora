@@ -160,7 +160,9 @@ extension Draft {
         (rich?.pictures ?? []) + (quote?.pictures ?? []).filter { quote?.edited != true || quote?.html?.contains("cid:" + $0.id) == true }
     }
 
-    var text: String { quote.map { body + "\n\n" + $0.plain } ?? body }
+    var text: String {
+        [body, signature?.text(aboveQuote: quote != nil), quote?.plain].compactMap(\.self).joined(separator: "\n\n")
+    }
 
     public mutating func restoreQuote(of message: MailMessage, content: MessageContent) {
         guard quote == nil, rich == nil else { return }
@@ -173,6 +175,7 @@ extension Draft {
     }
 
     var html: String {
-        "<div style=\"\(Self.font)\">" + (rich?.html ?? Outgoing.html(body)) + "</div>" + (quote?.page ?? "")
+        "<div style=\"\(Self.font)\">" + (rich?.html ?? Outgoing.html(body)) + "</div>"
+            + (signature.map { "<br>\n" + $0.page(aboveQuote: quote != nil) } ?? "") + (quote?.page ?? "")
     }
 }

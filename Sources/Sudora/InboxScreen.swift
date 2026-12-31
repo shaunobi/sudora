@@ -44,17 +44,7 @@ struct InboxScreen: View {
             }
             .tint(.deepTurquoise)
         }
-        .alert(item: $mail.question) { question in
-            switch question {
-            case .removeAccount:
-                Alert(title: Text("Remove the account from this Mac?"),
-                      message: Text("This erases the downloaded mail, drafts, unsynced changes and decision history on this Mac. Mail on the server isn’t touched."),
-                      primaryButton: .destructive(Text("Remove")) { mail.removeAccount() }, secondaryButton: .cancel())
-            case .discard(let draft):
-                Alert(title: Text("Delete this unsent message?"), message: Text("It can’t be recovered."),
-                      primaryButton: .destructive(Text("Delete")) { mail.remove(draft) }, secondaryButton: .cancel())
-            }
-        }
+        .alert(item: $mail.question, content: mail.alert)
         .onOpenURL { mail.write(to: $0) }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import SudoraCore
 import SwiftUI
 
 #if !arch(arm64)
@@ -65,6 +66,9 @@ import SwiftUI
         .defaultSize(width: 1230, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                Button(ScreenAction.settings.title) { appDelegate.calendar.perform(.settings) }.keyboardShortcut(for: .settings)
+            }
             CommandMenu("Mail") {
                 MailActionItems(mail: appDelegate.mail)
             }

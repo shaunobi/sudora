@@ -20,7 +20,7 @@ extension Draft {
     public var content: MessageContent {
         var content = MessageContent()
         (content.text, content.subject) = (text, subject)
-        if rich != nil || quote?.html != nil { content.html = html }
+        if rich != nil || signature != nil || quote?.html != nil { content.html = html }
         (content.to, content.cc) = (Address.list(to), Address.list(cc) + Address.list(bcc))
         return content
     }

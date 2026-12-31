@@ -136,6 +136,46 @@ final class FormatTests: XCTestCase {
         XCTAssertFalse(draft.html.contains("Line"))
     }
 
+    func testSignatureGoesBetweenTheWritingAndTheQuote() throws {
+        let message = try XCTUnwrap(SampleMail().threads.first?.messages.first)
+        var content = MessageContent()
+        (content.text, content.html) = ("Line", "<p>Line</p>")
+        var signature = Signature()
+        XCTAssertTrue(signature.isEmpty)
+        signature.writing = Writing(plain: "Robin <Studio>\nExample 1")
+        XCTAssertFalse(signature.isEmpty)
+        var draft = Outgoing.draft(.reply, to: message, content: content, own: "robin@studio.example")
+        draft.signature = signature
+        XCTAssertTrue(draft.isBlank, "A signature isn’t writing.")
+        draft.body = "Yes."
+        XCTAssertTrue(draft.text.hasPrefix("Yes.\n\nRobin <Studio>\nExample 1\n\nOn "))
+        let order = try ["Yes.", "Robin &lt;Studio&gt;", "wrote:", "<p>Line</p>"].map { try XCTUnwrap(draft.html.range(of: $0)).lowerBound }
+        XCTAssertEqual(order, order.sorted())
+        XCTAssertEqual(try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(draft)), draft)
+        draft.quote = nil
+        XCTAssertEqual(draft.text, "Yes.\n\n-- \nRobin <Studio>\nExample 1")
+        XCTAssertTrue(draft.html.contains("-- <br>"))
+        draft.signature = nil
+        XCTAssertEqual(draft.text, "Yes.")
+    }
+
+    func testSignatureCanBeYourOwnHTML() {
+        var signature = Signature()
+        signature.writing = Writing(plain: "Robin")
+        signature.useHTML(true)
+        XCTAssertEqual(signature.source, "<div>Robin</div>\n", "HTML starts from the formatted text.")
+        signature.source = "<html><body><p style=\"color:red\">Robin</p><script>bad()</script></body></html>"
+        XCTAssertTrue(signature.page(aboveQuote: true).contains("<p style=\"color:red\">Robin</p>"))
+        XCTAssertFalse(signature.page(aboveQuote: true).contains("bad()"))
+        XCTAssertEqual(signature.text, "Robin")
+        signature.source = "<img src=\"https://a.example/logo.png\">"
+        XCTAssertFalse(signature.isEmpty)
+        signature.source = "<p> </p>"
+        XCTAssertTrue(signature.isEmpty)
+        signature.useHTML(false)
+        XCTAssertEqual(signature.text, "Robin")
+    }
+
     func testPlainDraftsFromEarlierVersionsStillOpen() throws {
         let message = try XCTUnwrap(SampleMail().threads.first?.messages.first)
         var content = MessageContent()

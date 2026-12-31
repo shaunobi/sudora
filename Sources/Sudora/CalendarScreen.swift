@@ -8,13 +8,13 @@ struct MainScreen: View {
 
     var body: some View {
         Group {
-            if calendar.showing { CalendarScreen(calendar: calendar, mail: mail) } else { InboxScreen(mail: mail) }
+            if calendar.settingsOpen { SettingsScreen(mail: mail, calendar: calendar) } else if calendar.showing { CalendarScreen(calendar: calendar, mail: mail) } else { InboxScreen(mail: mail) }
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Picker("Screen", selection: Binding { calendar.showing } set: { calendar.switchTo(mail: !$0) }) {
-                    Label("Mail", systemImage: "envelope").tag(false)
-                    Label("Calendar", systemImage: "calendar").tag(true)
+                Picker("Screen", selection: Binding { calendar.settingsOpen ? nil : calendar.showing } set: { if let next = $0 { calendar.switchTo(mail: !next) } }) {
+                    Label("Mail", systemImage: "envelope").tag(Bool?.some(false))
+                    Label("Calendar", systemImage: "calendar").tag(Bool?.some(true))
                 }
                 .pickerStyle(.segmented).labelsHidden()
                 .help("Mail (\(ScreenAction.mail.key)) or Calendar (\(ScreenAction.calendar.key))")

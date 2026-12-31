@@ -41,6 +41,7 @@ import UserNotifications
     }
 
     @Published var showing = false
+    @Published private(set) var settingsOpen = false
     @Published private(set) var layout = Layout(rawValue: UserDefaults.standard.string(forKey: "Sudora.calendar") ?? "") ?? .week
     @Published private(set) var date = Calendar.current.startOfDay(for: .now)
     @Published private(set) var calendars: [CalendarInfo] = []
@@ -568,18 +569,35 @@ import UserNotifications
     }
 
     func switchTo(mail showMail: Bool) {
-        guard showing == showMail, !isModal, mail.question == nil else { return }
-        if showMail {
-            showing = false
-            if let place { mail.reader.reveal(place.id, at: .saved(place.offset)) }
+        guard settingsOpen || showing == showMail, !isModal, mail.question == nil else { return }
+        if showMail || settingsOpen {
+            (showing, settingsOpen) = (!showMail, false)
+            if showMail, let place { mail.reader.reveal(place.id, at: .saved(place.offset)) }
             return
         }
+        leaveMail { self.showing = true }
+    }
+
+    func can(_ action: ScreenAction) -> Bool {
+        guard action == .settings else { return true }
+        return !settingsOpen && [.ready, .sample].contains(mail.phase) && !(showing && editing != nil)
+    }
+
+    func perform(_ action: ScreenAction) {
+        guard action == .settings else { switchTo(mail: action == .mail); return }
+        guard can(.settings), !isModal, mail.question == nil else { return }
+        if showing { settingsOpen = true } else { leaveMail { self.settingsOpen = true } }
+    }
+
+    func closeSettings() { switchTo(mail: !showing) }
+
+    private func leaveMail(_ then: @escaping @MainActor () -> Void) {
         let id = mail.inbox?.message.id
         Task {
             if mail.editor != nil { try? await Task.sleep(for: .milliseconds(300)) }
             mail.settle()
             place = mail.editor == nil ? id.map { ($0, mail.reader.offset) } : nil
-            showing = true
+            then()
         }
     }
 

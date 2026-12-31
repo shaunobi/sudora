@@ -16,12 +16,13 @@ struct MailBody: View {
 
     var body: some View {
         if let html = content.html {
+            let folded = reading?.folded(html)
             let height = measured ?? mail.reader.heights[id] ?? min(3000, max(60, CGFloat(content.text.utf8.count) / 90 * 23))
             Group {
                 if near {
-                    DesignedMail(key: Key(id: id, html: html, images: images, inline: inline.count, folded: reading?.quoted != nil), images: images,
+                    DesignedMail(key: Key(id: id, html: html, images: images, inline: inline.count, folded: folded != nil), images: images,
                                  quoteShown: open, act: act) {
-                        HTMLText.page(reading?.html ?? html, images: images, inline: inline)
+                        HTMLText.page(folded ?? html, images: images, inline: inline)
                     } pictured: { mail.pictures.set(id, $0) } measured: {
                         measured = $0
                         mail.reader.measured(id, $0)

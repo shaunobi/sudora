@@ -14,7 +14,7 @@ struct ComposePane: View {
     @StateObject private var writing = WritingController()
     @FocusState private var focus: Field?
 
-    enum Field { case to, cc, bcc, subject, link }
+    enum Field { case to, cc, bcc, subject }
 
     var body: some View {
         editor
@@ -75,7 +75,14 @@ struct ComposePane: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         WritingEditor(draft: $draft, controller: writing, focused: !draft.to.isEmpty) { height = $0 }
-                            .frame(height: max(height, draft.quote == nil ? area.size.height - 32 : 88))
+                            .frame(height: max(height, draft.quote == nil && draft.signature == nil ? area.size.height - 32 : 88))
+                        if let signature = draft.signature {
+                            HStack(alignment: .top, spacing: 12) {
+                                SignatureView(page: signature.page(aboveQuote: draft.quote != nil))
+                                Button("Leave out") { draft.signature = nil; writing.focus() }.buttonStyle(.link)
+                                    .help("Send without your signature")
+                            }
+                        }
                         if let quote = draft.quote {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(quote.intro).foregroundStyle(.secondary).textSelection(.enabled)
@@ -89,6 +96,8 @@ struct ComposePane: View {
                         }
                     }
                     .padding(16)
+                    .frame(minHeight: area.size.height, alignment: .top)
+                    .background { Color.clear.contentShape(.rect).onTapGesture { writing.focus() } }
                 }
             }
             if !draft.files.isEmpty {
@@ -111,20 +120,13 @@ struct ComposePane: View {
                 Label(problem, systemImage: "xmark.octagon.fill").foregroundStyle(Color.rose)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
             }
-            if writing.link != nil { linkField }
+            if writing.link != nil { LinkField(writing: writing).padding(.horizontal, 16).padding(.vertical, 8) }
             Divider()
             HStack(spacing: 12) {
                 Button { act(.attach) } label: { Label("Attach…", systemImage: "paperclip") }.help(WritingAction.attach.hint)
                 Button("Delete") { act(.delete) }
                 Divider().frame(height: 18)
-                HStack(spacing: 2) {
-                    format(.bold, "bold", writing.marks.contains(.bold))
-                    format(.italic, "italic", writing.marks.contains(.italic))
-                    format(.underline, "underline", writing.marks.contains(.underline))
-                    format(.bullets, "list.bullet", writing.list == .bullet)
-                    format(.numbers, "list.number", writing.list == .number)
-                    format(.link, "link", writing.link != nil)
-                }
+                FormatBar(writing: writing)
                 Spacer()
                 Button("Close") { act(.close) }.help(WritingAction.close.hint)
                 Button("Queue to send (\(WritingAction.queue.key))") { act(.queue) }
@@ -135,33 +137,6 @@ struct ComposePane: View {
         }
         .background(.white)
         .dropDestination(for: URL.self) { files, _ in add(files); return true }
-    }
-
-    private func format(_ action: WritingAction, _ symbol: String, _ on: Bool) -> some View {
-        Button { writing.perform(action) } label: {
-            Image(systemName: symbol).frame(width: 28, height: 24)
-                .background(on ? Color.paleTurquoise : .clear, in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusable(false)
-        .help(action.hint).accessibilityLabel(action.title).accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private var linkField: some View {
-        HStack(spacing: 12) {
-            Text("Link").foregroundStyle(.secondary)
-            TextField("Link", text: Binding { writing.link ?? "" } set: { writing.link = $0 }, prompt: Text("example.com"))
-                .labelsHidden().textFieldStyle(.roundedBorder).focused($focus, equals: .link)
-                .onAppear { focus = .link }
-                .onSubmit { finishLink() }
-            Button("Done", action: finishLink)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-    }
-
-    private func finishLink() {
-        let typed = writing.link?.trimmingCharacters(in: .whitespaces) ?? ""
-        if typed.isEmpty || Writing.link(typed) != nil { writing.finishLink(typed) }
     }
 
     @ViewBuilder private func people(_ title: String, _ text: Binding<String>, _ field: Field) -> some View {
@@ -253,5 +228,66 @@ private struct QuotedMail: View, @MainActor Equatable {
             .padding(.leading, 12)
             .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 2) }
             .accessibilityLabel("Original message")
+    }
+}
+
+struct SignatureView: View {
+    let page: String
+    @State private var height: CGFloat = 40
+
+    var body: some View {
+        let shown = HTMLText.page(page, images: true)
+        DesignedMail(key: shown, images: true) { shown } pictured: { _ in } measured: { height = $0 }
+            .frame(height: height)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Signature")
+    }
+}
+
+@MainActor
+struct FormatBar: View {
+    @ObservedObject var writing: WritingController
+
+    var body: some View {
+        HStack(spacing: 2) {
+            format(.bold, "bold", writing.marks.contains(.bold))
+            format(.italic, "italic", writing.marks.contains(.italic))
+            format(.underline, "underline", writing.marks.contains(.underline))
+            format(.bullets, "list.bullet", writing.list == .bullet)
+            format(.numbers, "list.number", writing.list == .number)
+            format(.link, "link", writing.link != nil)
+        }
+    }
+
+    private func format(_ action: WritingAction, _ symbol: String, _ on: Bool) -> some View {
+        Button { writing.perform(action) } label: {
+            Image(systemName: symbol).frame(width: 28, height: 24)
+                .background(on ? Color.paleTurquoise : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusable(false)
+        .help(action.hint).accessibilityLabel(action.title).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+@MainActor
+struct LinkField: View {
+    @ObservedObject var writing: WritingController
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Link").foregroundStyle(.secondary)
+            TextField("Link", text: Binding { writing.link ?? "" } set: { writing.link = $0 }, prompt: Text("example.com"))
+                .labelsHidden().textFieldStyle(.roundedBorder).focused($focused)
+                .onAppear { focused = true }
+                .onSubmit(finish)
+            Button("Done", action: finish)
+        }
+    }
+
+    private func finish() {
+        let typed = writing.link?.trimmingCharacters(in: .whitespaces) ?? ""
+        if typed.isEmpty || Writing.link(typed) != nil { writing.finishLink(typed) }
     }
 }
