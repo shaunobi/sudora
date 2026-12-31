@@ -129,7 +129,7 @@ struct ComposePane: View {
                 Button("Close") { act(.close) }.help(WritingAction.close.hint)
                 Button("Queue to send (\(WritingAction.queue.key))") { act(.queue) }
                     .buttonStyle(.borderedProminent)
-                    .help("The message waits here until you press \(MailAction.save.key) to send it.")
+                    .help("The message waits here until you press \(MailAction.sync.key) to send it.")
             }
             .padding(14)
         }

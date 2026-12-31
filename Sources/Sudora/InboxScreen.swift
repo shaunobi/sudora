@@ -48,7 +48,7 @@ struct InboxScreen: View {
             switch question {
             case .removeAccount:
                 Alert(title: Text("Remove the account from this Mac?"),
-                      message: Text("This erases the downloaded mail, drafts, unsaved changes and decision history on this Mac. Mail on the server isn’t touched."),
+                      message: Text("This erases the downloaded mail, drafts, unsynced changes and decision history on this Mac. Mail on the server isn’t touched."),
                       primaryButton: .destructive(Text("Remove")) { mail.removeAccount() }, secondaryButton: .cancel())
             case .discard(let draft):
                 Alert(title: Text("Delete this unsent message?"), message: Text("It can’t be recovered."),
@@ -67,14 +67,8 @@ struct InboxScreen: View {
                     .help(status)
             }
             if mail.phase == .sample { Button("Sign in…") { mail.leaveSample() } }
-            if mail.queued > 0 {
-                Button { mail.perform(.save) } label: {
-                    Text("Save \(mail.queued.formatted())  \(MailAction.save.key)").fontWeight(.semibold).foregroundStyle(Color.ink)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.amber)
-                .disabled(!mail.canPerform(.save))
-                .help(MailAction.save.hint)
+            if mail.queued > 0 || mail.syncing {
+                SyncButton(action: MailAction.sync, count: mail.queued, syncing: mail.syncing, enabled: mail.canPerform(.sync)) { mail.perform(.sync) }
             }
             Button { mail.perform(MailAction.undo) } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                 .help(MailAction.undo.hint).disabled(!mail.canPerform(MailAction.undo))
@@ -177,7 +171,7 @@ struct InboxScreen: View {
                 KeyHint(MailAction.reply, text: "Reply")
                 if mail.canPerform(.maybe) { KeyHint(MailAction.accept, .maybe, .decline, text: "Answer") }
                 else if mail.canPerform(.accept) { KeyHint(MailAction.accept, text: "Update guest list") }
-                KeyHint(MailAction.save, text: "Save")
+                KeyHint(MailAction.sync, text: "Sync")
                 KeyHint(MailAction.search, text: "Search")
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -295,5 +289,31 @@ private struct InboxTab: View {
             }
         }
         .font(.callout).lineLimit(1).fixedSize()
+    }
+}
+
+struct SyncButton<Action: KeyedAction>: View {
+    let action: Action
+    let count: Int
+    let syncing: Bool
+    let enabled: Bool
+    let act: () -> Void
+
+    var body: some View {
+        Button(action: act) {
+            HStack(spacing: 6) {
+                Text("\(action.key) sync").fontWeight(.semibold)
+                ZStack {
+                    Text(count.formatted()).monospacedDigit().opacity(syncing ? 0 : 1)
+                    if syncing { ProgressView().controlSize(.mini).transition(.opacity) }
+                }
+            }
+            .foregroundStyle(Color.ink)
+        }
+        .buttonStyle(.borderedProminent).tint(.amber)
+        .disabled(!enabled && !syncing)
+        .animation(.easeInOut(duration: 0.2), value: syncing)
+        .help(syncing ? "Syncing…" : action.hint)
+        .accessibilityLabel(syncing ? "Syncing" : "Sync \(count.formatted()) \(count == 1 ? "change" : "changes")")
     }
 }

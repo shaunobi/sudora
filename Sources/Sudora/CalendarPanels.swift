@@ -63,7 +63,7 @@ struct CalendarSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(count == 0 ? unclear == 0 ? "No duplicate copies" : "No copies to remove" : "\(count.formatted()) extra \(count == 1 ? "copy" : "copies") found").font(.title3.bold())
             if count > 0 || unclear == 0 { Text(count == 0 ? "Every event is stored once in your calendars."
-                 : "Your calendar holds the same events more than once. Sudora keeps the newest copy of each and deletes the rest when you save with $. Nobody is notified. Undo takes this back.")
+                 : "Your calendar holds the same events more than once. Sudora keeps the newest copy of each and deletes the rest when you sync with \(CalendarAction.sync.key). Nobody is notified. Undo takes this back.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if unclear > 0 {
                 Label("\(unclear.formatted()) \(unclear == 1 ? "event was" : "events were") left alone because \(unclear == 1 ? "its" : "their") copies have different dates or answers. If an event shows a warning, open it, check the date, then choose “Ignore the other copies”.",
@@ -107,9 +107,9 @@ struct CalendarReview: View {
     private var problem: String? { !posts.isEmpty && calendar.mail.phase != .ready ? "Sign in to your mail account first, so guests can be told." : nil }
 
     private var title: String {
-        let save = "\(saves.formatted()) calendar \(saves == 1 ? "change" : "changes")"
+        let sync = "\(saves.formatted()) calendar \(saves == 1 ? "change" : "changes")"
         let send = "\(posts.count.formatted()) \(posts.count == 1 ? "message" : "messages")"
-        return posts.isEmpty ? "Save \(save)?" : saves == 0 ? "Send \(send)?" : "Save \(save) and send \(send)?"
+        return posts.isEmpty ? "Sync \(sync)?" : saves == 0 ? "Send \(send)?" : "Sync \(sync) and send \(send)?"
     }
 
     var body: some View {
@@ -119,8 +119,11 @@ struct CalendarReview: View {
             if let problem { Label(problem, systemImage: "info.circle").foregroundStyle(.secondary) }
             HStack {
                 Spacer()
-                Button("Not yet") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
-                Button(posts.isEmpty ? "Save changes" : saves == 0 ? "Send" : "Save and send") { calendar.save(changes) }
+                Button("Not yet") { (calendar.mail.quitting, calendar.panel) = (false, nil) }.keyboardShortcut(.cancelAction)
+                Button(posts.isEmpty ? "Sync" : saves == 0 ? "Send" : "Sync and send") {
+                    calendar.sync(changes)
+                    calendar.mail.quitWhenSynced()
+                }
                     .keyboardShortcut(.defaultAction).disabled(problem != nil)
             }
         }
@@ -161,7 +164,7 @@ struct CalendarChangeRow: View {
                 }
             }
             ForEach(answers) { Label($0.address.label + ": " + $0.status.word.lowercased(), systemImage: $0.status.symbol) }
-            if change.saved { Label("Already saved. Only the messages are left.", systemImage: "checkmark") }
+            if change.saved { Label("Already synced. Only the messages are left.", systemImage: "checkmark") }
             if change.extraCopies > 0 {
                 Label("Also deletes \(change.extraCopies) duplicate \(change.extraCopies == 1 ? "copy" : "copies")", systemImage: "square.on.square.dashed")
             }

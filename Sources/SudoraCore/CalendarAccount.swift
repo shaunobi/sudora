@@ -68,7 +68,7 @@ public actor CalendarAccount {
     public func remove(_ settings: CalendarSettings) async throws {
         let gone = Set(try await db.calendars().filter { $0.account == settings.id }.map(\.url))
         guard try await !db.changes().contains(where: { gone.contains($0.calendar) }) else {
-            throw MailError.missing("Some changes to these calendars aren’t saved yet. Save or undo them first.")
+            throw MailError.missing("Some changes to these calendars aren’t synced yet. Sync or undo them first.")
         }
         try await db.setCalendars([], account: settings.id, at: 1)
         try await db.set("accounts", accounts().filter { $0.id != settings.id })
@@ -642,7 +642,7 @@ public actor CalendarAccount {
                     guard change.posts[i].state == .waiting, let sender else {
                         change.posts[i].state = .waiting
                         try await db.save(change)
-                        throw MailError.missing("Sudora closed while sending, so the message may have been sent. Check your Sent folder before saving again.")
+                        throw MailError.missing("Sudora closed while sending, so the message may have been sent. Check your Sent folder before syncing again.")
                     }
                     change.posts[i].state = .sending
                     try await db.save(change)
@@ -657,7 +657,7 @@ public actor CalendarAccount {
                 }
                 try await db.forget(change.uid)
             } catch is CalendarServer.Outdated {
-                outcome.problems.append("“\(title)” changed on the server, so your change wasn’t saved. Check it and save again.")
+                outcome.problems.append("“\(title)” changed on the server, so your change wasn’t synced. Check it and sync again.")
             } catch {
                 outcome.problems.append("“\(title)”: \(error.localizedDescription)")
                 if case MailError.signIn = error, let line { signedOut.insert(line.settings.id) }
@@ -723,7 +723,7 @@ public actor CalendarAccount {
                 let merged = Meeting.merge(base: (change.stored ?? change.base).flatMap(Meeting.init), mine: mine, theirs: theirs)
                 (change.file, change.base, change.text) = (.init(url: url, tag: fresh.tag), fresh.text, merged.meeting.text)
                 if merged.clash {
-                    change.warning = "Someone else changed the same details. Saving again keeps your version."
+                    change.warning = "Someone else changed the same details. Syncing again keeps your version."
                     try await db.save(change)
                     throw CalendarServer.Outdated()
                 }

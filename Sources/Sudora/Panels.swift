@@ -216,9 +216,9 @@ struct ReviewPanel: View {
 
     private var title: String {
         let saves = dates.count { !$0.saved }, count = changes.count + saves
-        let save = "\(count.formatted()) \(saves == count ? "calendar " : "")\(count == 1 ? "change" : "changes")" + (saves == 0 ? " to the mail server" : "")
+        let sync = "\(count.formatted()) \(saves == count ? "calendar " : "")\(count == 1 ? "change" : "changes")" + (saves == 0 ? " with the mail server" : "")
         let messages = ready.count + posts, send = "\(messages.formatted()) \(messages == 1 ? "message" : "messages")"
-        return sending.isEmpty && posts == 0 ? "Save \(save)?" : count == 0 ? "Send \(send)?" : "Send \(send) and save \(save)?"
+        return sending.isEmpty && posts == 0 ? "Sync \(sync)?" : count == 0 ? "Send \(send)?" : "Sync \(sync) and send \(send)?"
     }
 
     private func message(_ item: Sending) -> some View {
@@ -299,8 +299,11 @@ struct ReviewPanel: View {
             if let problem = mail.applyProblem { Label(problem, systemImage: "info.circle").foregroundStyle(.secondary) }
             HStack {
                 Spacer()
-                Button("Not yet") { mail.panel = nil }.keyboardShortcut(.cancelAction)
-                Button(sending.isEmpty && posts == 0 ? "Save changes" : changes.isEmpty && dates.allSatisfy(\.saved) ? "Send" : "Save and send") { mail.apply(changes, sending, dates) }
+                Button("Not yet") { (mail.quitting, mail.panel) = (false, nil) }.keyboardShortcut(.cancelAction)
+                Button(sending.isEmpty && posts == 0 ? "Sync" : changes.isEmpty && dates.allSatisfy(\.saved) ? "Send" : "Sync and send") {
+                    mail.sync(changes, sending, dates)
+                    mail.quitWhenSynced()
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(mail.applyProblem != nil || changes.isEmpty && ready.isEmpty && dates.isEmpty)
             }

@@ -114,11 +114,14 @@ enum MailPanel: Identifiable {
 
     @Published var guestAnswers: [String: GuestAnswer] = [:]
     @Published var eventsQueued = 0
+    @Published var eventsSyncing = false
+    var quitting = false
     weak var events: CalendarStore?
     weak var writer: WritingController?
 
     var title: String? { isMainList ? nil : folder?.name }
     var queued: Int { changed + pushing.count + drafts.count { $0.status == .waiting } + eventsQueued }
+    var syncing: Bool { busy || eventsSyncing }
     var own: Address { Address(name: settings?.name ?? "", email: settings?.email ?? "me@localhost") }
     var editor: Draft? {
         drafts.first { $0.id == editing && $0.key(own: own.email) == inbox?.message.id }
@@ -646,7 +649,7 @@ enum MailPanel: Identifiable {
 
     func enabled(_ action: MailAction) -> Bool {
         if phase == .sample, [.search, .folders, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
-        if action == .save { return queued > 0 && !busy && events?.applying == nil }
+        if action == .sync { return queued > 0 && !syncing }
         if [.nextInbox, .previousInbox].contains(action) { return inboxes.count > 1 }
         if action == .pushed { return phase == .ready && isMainList }
         if action == .undo, lastPush != nil { return true }
@@ -680,7 +683,7 @@ enum MailPanel: Identifiable {
         case .quote: return readings[inbox.message.id]?.quoted != nil
         case .openAttachment: return content?.attachments.isEmpty == false && account != nil
         case .accept where guestAnswers[inbox.message.id] != nil:
-            return Stage.current == .full && !busy && events?.applying == nil && guestAnswers[inbox.message.id].map { [.open, .queued].contains($0.state) && !$0.proposes } == true
+            return Stage.current == .full && !syncing && guestAnswers[inbox.message.id].map { [.open, .queued].contains($0.state) && !$0.proposes } == true
         case .accept, .maybe, .decline: return invitation(inbox.message.id)?.isRequest == true && account != nil && !busy
         case .reply, .replyAll, .forward: return content != nil
         default: return true
@@ -806,7 +809,7 @@ enum MailPanel: Identifiable {
         case .changeSignIn: phase = .setup; return
         case .removeAccount: question = .removeAccount; return
         case .compose: write(Draft()); return
-        case .save: review(); return
+        case .sync: review(); return
         case .nextInbox: turn(1); return
         case .previousInbox: turn(-1); return
         case .refresh:
@@ -888,8 +891,12 @@ enum MailPanel: Identifiable {
                 var sending: [Sending] = []
                 for draft in drafts where draft.status == .waiting { sending.append(Sending(draft: draft, review: await check(draft))) }
                 let dates = try await events?.reviewed() ?? []
-                if changes.isEmpty, sending.isEmpty, dates.isEmpty { startOver(); reload() } else { panel = .review(changes, sending, dates) }
-            } catch { problem = error.localizedDescription }
+                if changes.isEmpty, sending.isEmpty, dates.isEmpty {
+                    startOver()
+                    reload()
+                    quitWhenSynced()
+                } else { panel = .review(changes, sending, dates) }
+            } catch { (quitting, problem) = (false, error.localizedDescription) }
         }
     }
 
@@ -903,17 +910,17 @@ enum MailPanel: Identifiable {
 
     var applyProblem: String? {
         if phase == .sample { return "Sample mail isn’t connected to a mail server." }
-        if Stage.current == .reading { return "This version only reads mail, so nothing can be saved to the server yet. Your changes stay on this Mac." }
-        return account == nil ? "Sign in to save changes." : nil
+        if Stage.current == .reading { return "This version only reads mail, so nothing can be synced to the server yet. Your changes stay on this Mac." }
+        return account == nil ? "Sign in to sync changes." : nil
     }
 
-    func apply(_ changes: [QueuedChange], _ sending: [Sending], _ dates: [CalendarChange]) {
+    func sync(_ changes: [QueuedChange], _ sending: [Sending], _ dates: [CalendarChange]) {
         guard let account, let database, applyProblem == nil else { return }
         panel = nil
-        if !dates.isEmpty { events?.save(dates) }
+        if !dates.isEmpty { events?.sync(dates) }
         if changes.isEmpty, sending.isEmpty, pushing.isEmpty { return }
         busy = true
-        status = sending.isEmpty ? "Saving changes…" : "Sending…"
+        status = sending.isEmpty ? "Syncing…" : "Sending…"
         applying = Task {
             var problems: [String] = []
             var report: [String] = []
@@ -921,9 +928,9 @@ enum MailPanel: Identifiable {
             do {
                 if !changes.isEmpty {
                     let outcome = try await account.apply(changes)
-                    report.append("Saved \(outcome.applied.formatted()) \(outcome.applied == 1 ? "change" : "changes")")
+                    report.append("Synced \(outcome.applied.formatted()) \(outcome.applied == 1 ? "change" : "changes")")
                     if !outcome.problems.isEmpty {
-                        problems.append("\(changes.count - outcome.applied) not saved. " + outcome.problems.prefix(3).joined(separator: " "))
+                        problems.append("\(changes.count - outcome.applied) not synced. " + outcome.problems.prefix(3).joined(separator: " "))
                     }
                     saved = outcome.applied > 0
                 }
@@ -943,6 +950,23 @@ enum MailPanel: Identifiable {
             reload()
             Task { await account.refresh() }
             if sending.contains(where: { $0.draft.answer != nil }) { events?.perform(.refresh) }
+        }
+    }
+
+    func unsynced() async -> Int {
+        await pending?.value
+        let changes = applyProblem == nil ? ((try? await database?.changes().count) ?? 0) + drafts.count { $0.status == .waiting } : 0
+        return changes + ((try? await events?.reviewed().count) ?? 0)
+    }
+
+    func quitWhenSynced() {
+        guard quitting else { return }
+        problem = nil
+        events?.problem = nil
+        Task {
+            await applying?.value
+            await events?.applying?.value
+            if problem == nil, events?.problem == nil { NSApp.perform(#selector(NSApplication.terminate), with: nil, afterDelay: 0) } else { quitting = false }
         }
     }
 

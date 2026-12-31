@@ -3,6 +3,10 @@
     "date": "2026-12-31",
     "notes": [
       {
+        "title": "Sync before you quit",
+        "text": "If changes are waiting when you quit, Sudora asks whether to sync them first. Press Return to quit without syncing, and they wait on your Mac. The Save button is now called “$ sync” and shows when it’s working."
+      },
+      {
         "title": "One thread at a time",
         "text": "Lists now open at the top. J and K, or the arrow keys, move down and up one thread at a time and stop at every one. ⇧J and ⇧K go to the next thread with unread mail. Space and ⇧Space page through the open thread. ⌥T and ⌥R are gone."
       },

@@ -24,9 +24,9 @@
 - The current message is outlined in the reader and the map, because every action applies to it.
 - Think in threads. Replies and forwards stay in the thread they came from. Lists are always by date, with no title and no separate place for unsent mail.
 - Mail is sorted into inboxes automatically, with no manual labels. All comes first and holds every thread, sent and archived ones included, except Trash, Spam and Drafts. Unread is next, is where Sudora opens, and is the only one limited to unread mail. Then come Sent, companies, Newsletters, Notifications and Other, which list all their mail. Tab and Shift+Tab move between All, Unread, Sent and those with unread mail. Sorting never changes mail on the server.
-- Unread is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are saved.
+- Unread is fixed at launch. New mail and unsent messages join it, and nothing leaves until changes are synced.
 - P pushes a thread to a later date. When the latest message is the user’s own, sent or queued, P waits for a reply instead: the thread keeps its place in All and comes back on top of Unread if nobody replies in time. Automatic replies don’t count.
-- Changes, new messages and invitation replies reach the server only through **$** and a final confirmation that shows every recipient. Delete always means move to Trash.
+- Changes, new messages and invitation replies reach the server only through **$** and a final confirmation that shows every recipient. Call this “sync” everywhere. Quitting with changes waiting asks whether to sync first, and Return quits without syncing. Delete always means move to Trash.
 - Models only suggest. They never act on mail. The user takes every action.
 
 ## Color palette

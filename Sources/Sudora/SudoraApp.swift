@@ -16,14 +16,40 @@ import SwiftUI
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let shuttingDown = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
         Task {
             mail.settle()
             await mail.applying?.value
             await calendar.applying?.value
+            let waiting = mail.quitting || shuttingDown ? 0 : await mail.unsynced()
+            let answer = waiting > 0 ? askToSync(waiting) : .alertFirstButtonReturn
             await mail.pending?.value
-            sender.reply(toApplicationShouldTerminate: true)
+            sender.reply(toApplicationShouldTerminate: answer == .alertFirstButtonReturn)
+            if answer == .alertSecondButtonReturn { syncAndQuit() }
         }
         return .terminateLater
+    }
+
+    private func askToSync(_ waiting: Int) -> NSApplication.ModalResponse {
+        NSApp.windows.first { $0.styleMask.contains(.closable) }?.makeKeyAndOrderFront(nil)
+        let alert = NSAlert()
+        alert.messageText = "Sync before quitting?"
+        alert.informativeText = "\(waiting.formatted()) \(waiting == 1 ? "change hasn’t" : "changes haven’t") been synced. If you quit now, \(waiting == 1 ? "it waits" : "they wait") on this Mac."
+        for title in ["Quit without syncing", "Sync and quit…", "Cancel"] { alert.addButton(withTitle: title) }
+        alert.buttons[2].keyEquivalent = "\u{1B}"
+        return alert.runModal()
+    }
+
+    private func syncAndQuit() {
+        if mail.phase == .ready {
+            calendar.switchTo(mail: true)
+            mail.closeEditor()
+            mail.quitting = mail.canPerform(.sync)
+            mail.perform(.sync)
+        } else {
+            mail.quitting = calendar.canPerform(.sync)
+            calendar.perform(.sync)
+        }
     }
 }
 

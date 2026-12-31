@@ -22,7 +22,7 @@ public enum MailAction: KeyedAction {
     case pageDown, pageUp, jumpDown, jumpUp, freePageDown, freePageUp, quote
     case toggleRead, push, archive, delete, spam, undo, images, senderImages, openAttachment, accept, maybe, decline, sender
     case compose, edit, reply, replyAll, forward
-    case save, pushed, search, folders, refresh, commands, whatsNew, calendar, changeSignIn, removeAccount
+    case sync, pushed, search, folders, refresh, commands, whatsNew, calendar, changeSignIn, removeAccount
 
     public enum Group: String, CaseIterable, Sendable {
         case navigate = "Navigate"
@@ -72,7 +72,7 @@ public enum MailAction: KeyedAction {
         case .reply: (.write, "Reply")
         case .replyAll: (.write, "Reply all")
         case .forward: (.write, "Forward")
-        case .save: (.mailbox, "Save changes and send waiting messages…")
+        case .sync: (.mailbox, "Sync changes and send waiting messages…")
         case .pushed: (.mailbox, "Show pushed and waiting threads…")
         case .search: (.mailbox, "Search all mail")
         case .folders: (.mailbox, "Go to folder or draft…")
@@ -89,7 +89,7 @@ public enum MailAction: KeyedAction {
     public var group: Group { spec.group }
     public var repeatable: Bool { [.down, .up, .downUnread, .upUnread, .freePageDown, .freePageUp].contains(self) }
     public var worksWithoutMail: Bool {
-        [.compose, .folders, .pushed, .search, .refresh, .save, .commands, .whatsNew, .calendar, .changeSignIn, .removeAccount].contains(self)
+        [.compose, .folders, .pushed, .search, .refresh, .sync, .commands, .whatsNew, .calendar, .changeSignIn, .removeAccount].contains(self)
     }
 }
 
@@ -123,7 +123,7 @@ public enum WritingAction: KeyedAction {
 public enum CalendarAction: KeyedAction {
     case next, previous, forward, back, today, goTo, day, week, month, agenda
     case new, edit, delete, accept, maybe, decline, link, write
-    case save, undo, updates, search, calendars, refresh, cleanUp, ignoreCopies, commands, close
+    case sync, undo, updates, search, calendars, refresh, cleanUp, ignoreCopies, commands, close
 
     public enum Group: String, CaseIterable, Sendable { case go = "Go", event = "Event", calendar = "Calendar" }
 
@@ -149,7 +149,7 @@ public enum CalendarAction: KeyedAction {
         case .decline: (.event, "Decline invitation")
         case .link: (.event, "Open the event’s link")
         case .write: (.event, "Write to everyone invited")
-        case .save: (.calendar, "Save changes and send invitations…")
+        case .sync: (.calendar, "Sync changes and send invitations…")
         case .undo: (.calendar, "Undo last change")
         case .updates: (.calendar, "Next invitation or update")
         case .search: (.calendar, "Search events")
@@ -173,7 +173,7 @@ public enum EventAction: KeyedAction {
     public static var keys: [Self: [String]] { Shortcuts.calendarWriting }
     public var title: String {
         switch self {
-        case .queue: "Queue to save"
+        case .queue: "Queue to sync"
         case .close: "Cancel"
         case .useFreeTime: "Use the next time everyone is free"
         case .commands: "Find commands and shortcuts"

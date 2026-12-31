@@ -57,7 +57,7 @@ import UserNotifications
     @Published private(set) var status = ""
     @Published private(set) var own = Address(email: "")
     @Published private(set) var connected = false
-    @Published private(set) var applying: Task<Void, Never>?
+    @Published private(set) var applying: Task<Void, Never>? { didSet { mail.eventsSyncing = applying != nil } }
     @Published var selection: Occurrence?
     @Published var update: CalendarUpdate?
     @Published var editing: Editing?
@@ -391,7 +391,7 @@ import UserNotifications
         case .write: return event.map { !others($0).isEmpty } == true && mail.phase == .ready
         case .ignoreCopies: return selection?.disagreement != nil || selection?.removal != nil
         case .new, .cleanUp: return changes && home != nil
-        case .save: return changes && queued > 0 && applying == nil
+        case .sync: return changes && queued > 0 && applying == nil
         case .undo: return canUndo && applying == nil
         case .updates: return !updates.isEmpty
         case .calendars: return !calendars.isEmpty
@@ -439,7 +439,7 @@ import UserNotifications
         case .decline: answer(.declined)
         case .link: if let link = event.flatMap(link) { NSWorkspace.shared.open(link) }
         case .write: write()
-        case .save: review()
+        case .sync: review()
         case .undo: act { try await $0.undo() }
         case .updates: select(updates[((update.flatMap { updates.firstIndex(of: $0) } ?? -1) + 1) % updates.count])
         case .search: searching = true
@@ -590,16 +590,16 @@ import UserNotifications
         Task {
             do {
                 let changes = try await account.review()
-                if !changes.isEmpty { panel = .review(changes) }
-            } catch { problem = error.localizedDescription }
+                if changes.isEmpty { mail.quitWhenSynced() } else { panel = .review(changes) }
+            } catch { (mail.quitting, problem) = (false, error.localizedDescription) }
         }
     }
 
-    func save(_ changes: [CalendarChange]) {
+    func sync(_ changes: [CalendarChange]) {
         panel = nil
         guard let account, applying == nil else { return }
         applying = Task {
-            status = "Saving…"
+            status = "Syncing…"
             var sender: CalendarAccount.MailSender?
             if mail.phase == .ready, let settings = mail.settings, let password = try? Keychain.password(service: "mail", account: settings.user) {
                 sender = .init(settings: settings, password: password, folders: mail.folders)
@@ -610,8 +610,10 @@ import UserNotifications
             } catch { report(error.localizedDescription) }
             status = ""
             applying = nil
-            await refresh()
-            reload()
+            Task {
+                await refresh()
+                reload()
+            }
         }
     }
 

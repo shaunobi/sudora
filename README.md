@@ -39,7 +39,7 @@ Every push to `main` that changes more than documents is tested, signed, checked
 
 ## Reading and changing mail
 
-Sudora opens on **Unread**, at the top of the list. The thread with the newest message or unsent draft is on top. J and K, or the arrow keys, move down and up one thread at a time and stop at every one. A thread opens on its oldest unread message, or its newest message if everything is read. In lists that also hold read mail, ⇧J and ⇧K go to the next thread with unread mail. The open thread keeps its place in the list until you leave it, even when something new arrives in it. New mail and anything you write join Unread, and nothing leaves it until you save with **$**, even after you read, archive or delete it. The number of unread messages in Unread is also on the Dock icon.
+Sudora opens on **Unread**, at the top of the list. The thread with the newest message or unsent draft is on top. J and K, or the arrow keys, move down and up one thread at a time and stop at every one. A thread opens on its oldest unread message, or its newest message if everything is read. In lists that also hold read mail, ⇧J and ⇧K go to the next thread with unread mail. The open thread keeps its place in the list until you leave it, even when something new arrives in it. New mail and anything you write join Unread, and nothing leaves it until you sync with **$**, even after you read, archive or delete it. The number of unread messages in Unread is also on the Dock icon.
 
 Sudora sorts your mail into inboxes by itself. **All** holds every thread, sent and archived ones included, except mail in Trash, Spam and Drafts. A thread that’s still in the inbox shows its inbox and sent messages there. **Unread** is the only one limited to unread mail. It also holds threads you started that nobody has answered by the date you set. **Sent** holds every thread you’ve written in. Each company you regularly exchange mail with gets its own inbox, named from its messages, until it has been quiet for 60 days. **Newsletters**, **Notifications** and **Other** hold the rest. These list all their mail in the inbox, read and unread, with the number unread. Tab stops at All, Unread, Sent and the inboxes that have a thread in the unread list. Click any other, or press G and type its name. Sorting happens on your Mac, follows fixed rules and changes nothing on the server.
 
@@ -57,13 +57,13 @@ The map on the right shows the whole thread as you see it, with the current mess
 
 The mail server tells Sudora about new inbox mail right away if it supports IMAP IDLE. Sudora also checks every minute.
 
-Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
+Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The **$ sync** button counts everything that’s waiting. Press **$** to see the list and sync it with the mail server. The count turns into a spinner until it’s done. If changes are waiting when you quit, Sudora asks whether to sync first. Press Return to quit without syncing, and they stay on your Mac for next time. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
 
-Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. ⌘V or dragging puts pictures and screenshots in the text at full quality. Every message also carries a plain text version. A reply or forward stays in the thread it came from. ↩ reopens a thread’s unsent draft from any of its messages. ⌘↩ puts a message in line to send and returns you to the message you were on, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Answers to invitations (Y, M for maybe, N) wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
+Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. ⌘V or dragging puts pictures and screenshots in the text at full quality. Every message also carries a plain text version. A reply or forward stays in the thread it came from. ↩ reopens a thread’s unsent draft from any of its messages. ⌘↩ puts a message in line to send and returns you to the message you were on, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Answers to invitations (Y, M for maybe, N) wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything unless you choose to sync first and confirm.
 
 | Keys | Action |
 | --- | --- |
-| J / K · ↓ / ↑ | Next thread down / up the list. Threads you’ve archived, deleted, pushed or marked as spam stay in the path until you save. Hold to keep moving. |
+| J / K · ↓ / ↑ | Next thread down / up the list. Threads you’ve archived, deleted, pushed or marked as spam stay in the path until you sync. Hold to keep moving. |
 | ⇧J / ⇧K · ⇧↓ / ⇧↑ | Next thread down / up with unread mail. |
 | Tab / ⇧Tab | Next / previous inbox: All, Unread, Sent and those with unread mail. |
 | Home / End | Newest / oldest thread in the list. |
@@ -73,7 +73,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | E · D or Delete · ! | Archive, delete, or mark the thread as spam. The same key takes it back. |
 | P · ⇧P | Push the thread to a later date, or wait for a reply if the latest message is yours. P again takes a push back. See pushed and waiting threads and bring one back. |
 | ⌘Z | Undo. |
-| $ | Review, then save changes and send waiting messages. |
+| $ | Review, then sync changes and send waiting messages. |
 | C · R · A · F | New message, reply, reply all, forward. |
 | ⌘↩ · ↩ · Esc | Queue the message to send, edit an unsent message, close it and keep the draft. |
 | ⌘B · ⌘I · ⌘U · ⇧⌘X | Bold, italic, underline, strikethrough. |
@@ -91,7 +91,7 @@ Designed email appears as it was designed, with scripts off and internet images 
 
 ⌘1 shows mail and ⌘2 shows the calendar, as a day, week, month or list. Each screen keeps its place while you use the other.
 
-New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then save and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them. You can also apply an answer from its email: Y updates the guest list, and **$** in mail saves calendar changes along with the rest.
+New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then sync and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them. You can also apply an answer from its email: Y updates the guest list, and **$** in mail syncs calendar changes along with the rest.
 
 When you invite people, the editor shows when each of them is busy that day and offers the next weekday time between 9 and 5 when everyone is free (⇧⌘F). It uses calendars they share with you and servers that answer busy-time requests. It says so when it can’t see someone’s schedule.
 
@@ -108,7 +108,7 @@ If the server holds several copies of an event, Sudora shows it once. The copy s
 | Y · M · N | Answer yes, maybe or no. |
 | O · R | Open the event’s link, write to everyone invited. |
 | U · / · L | Next update, search, show or hide calendars. |
-| ⌘Z · $ | Undo, review and save. |
+| ⌘Z · $ | Undo, review and sync. |
 | ⌘K or ? | Every command you can use right now, with its keys. |
 
 ## What is stored
@@ -119,7 +119,7 @@ Everything is in `~/Library/Application Support/Sudora`. Passwords are in the Ke
 
 ## Tests
 
-`swift test` runs against a practice mail and calendar server that starts on the Mac. Set `SUDORA_STAGE` to `full` to test saving and sending.
+`swift test` runs against a practice mail and calendar server that starts on the Mac. Set `SUDORA_STAGE` to `full` to test syncing and sending.
 
 ## Product direction
 

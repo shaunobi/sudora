@@ -68,7 +68,7 @@ struct EventLabel: View {
 
     private var tip: String {
         let time = event.start.allDay ? "All day" : (one.start..<max(one.end, one.start)).formatted(date: .omitted, time: .shortened)
-        let state = one.queued ? "Waiting to be saved" : event.cancelled ? "Cancelled" : one.removal != nil ? "Removed" : mine == .waiting ? "Not answered" : mine == .tentative ? "Maybe" : mine == .declined ? "Declined" : ""
+        let state = one.queued ? "Waiting to sync" : event.cancelled ? "Cancelled" : one.removal != nil ? "Removed" : mine == .waiting ? "Not answered" : mine == .tentative ? "Maybe" : mine == .declined ? "Declined" : ""
         return [event.title.isEmpty ? "(No title)" : event.title, time, event.place, state, one.disagreement == nil ? "" : "Copies disagree"].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

@@ -115,7 +115,7 @@ struct QueuedMark: View {
         .padding(.horizontal, 6).frame(height: 17)
         .background(fill, in: Capsule())
         .fixedSize()
-        .help(text == "Draft" ? "Not finished. Press \(MailAction.edit.key) to edit it." : "Waiting. Press \(MailAction.save.key) to review and send or save.")
+        .help(text == "Draft" ? "Not finished. Press \(MailAction.edit.key) to edit it." : "Waiting. Press \(MailAction.sync.key) to review and sync.")
     }
 }
 
@@ -477,7 +477,7 @@ private struct InvitationCard: View {
         guard let found else { return mail.events?.connected == true ? "" : "Connect a calendar to record this answer." }
         switch found.state {
         case .open: return found.proposes ? "Press \(MailAction.reply.key) to reply, or change the time in the calendar." : found.update?.warning ?? ""
-        case .queued: return "Saved when you press \(MailAction.save.key). \(MailAction.accept.key) takes it back."
+        case .queued: return "Synced when you press \(MailAction.sync.key). \(MailAction.accept.key) takes it back."
         case .recorded where found.guest.status == .waiting: return "This message doesn’t include an answer."
         case .recorded: return "Your calendar already shows this answer."
         case .replaced: return "\(name(found.guest)) sent a newer answer."
@@ -532,7 +532,7 @@ private struct InvitationCard: View {
                     answer(.maybe, "Maybe", .maybe)
                     answer(.decline, "Decline", .decline)
                     if let queued {
-                        Text("Your reply waits until you press \(MailAction.save.key). Press \((queued == .accept ? MailAction.accept : queued == .maybe ? .maybe : .decline).key) again to take it back.")
+                        Text("Your reply waits until you press \(MailAction.sync.key). Press \((queued == .accept ? MailAction.accept : queued == .maybe ? .maybe : .decline).key) again to take it back.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }

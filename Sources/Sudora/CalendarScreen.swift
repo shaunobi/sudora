@@ -101,11 +101,8 @@ struct CalendarScreen: View {
             .pickerStyle(.segmented).labelsHidden().help("Day, week, month or list (1 to 4)")
         }
         ToolbarItem(placement: .automatic) {
-            if calendar.queued > 0 {
-                Button { calendar.perform(.save) } label: {
-                    Text("Save \(calendar.queued.formatted())  \(CalendarAction.save.key)").fontWeight(.semibold).foregroundStyle(Color.ink)
-                }
-                .buttonStyle(.borderedProminent).tint(.amber).disabled(!calendar.canPerform(.save)).help(CalendarAction.save.hint)
+            if calendar.queued > 0 || mail.eventsSyncing {
+                SyncButton(action: CalendarAction.sync, count: calendar.queued, syncing: mail.eventsSyncing, enabled: calendar.canPerform(.sync)) { calendar.perform(.sync) }
             }
         }
         ToolbarItemGroup(placement: .automatic) {
@@ -236,7 +233,7 @@ struct CalendarScreen: View {
                 Spacer()
                 if calendar.updates.count(where: { if case .reply = $0.kind { true } else { false } }) > 1 {
                     Button("Accept replies") { calendar.applyReplies() }.buttonStyle(.link).font(.callout).disabled(Stage.current == .reading)
-                        .help("Record every reply in the guest lists. They’re saved with $.")
+                        .help("Record every reply in the guest lists. They’re synced with \(CalendarAction.sync.key).")
                 }
             }
             ForEach(calendar.updates) { update in
@@ -261,7 +258,7 @@ struct CalendarScreen: View {
     private var shortcuts: some View {
         HStack(spacing: 16) {
             if calendar.editing != nil {
-                KeyHint(EventAction.queue, text: "Queue to save")
+                KeyHint(EventAction.queue, text: "Queue to sync")
                 KeyHint(EventAction.close, text: "Cancel")
             } else {
                 KeyHint(CalendarAction.next, .previous, text: "Events")
@@ -271,7 +268,7 @@ struct CalendarScreen: View {
                 KeyHint(CalendarAction.edit, text: "Edit")
                 KeyHint(CalendarAction.delete, text: "Delete")
                 KeyHint(CalendarAction.accept, .maybe, .decline, text: "Answer")
-                KeyHint(CalendarAction.save, text: "Save")
+                KeyHint(CalendarAction.sync, text: "Sync")
                 KeyHint(CalendarAction.search, text: "Search")
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {

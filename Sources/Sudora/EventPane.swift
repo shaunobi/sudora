@@ -126,7 +126,7 @@ struct EventDetails: View {
                     if let update = calendar.update { banner(update) }
                     if one?.queued == true {
                         HStack {
-                            Label("Waiting to be saved with $", systemImage: "clock.badge.checkmark")
+                            Label("Waiting to sync with \(CalendarAction.sync.key)", systemImage: "clock.badge.checkmark")
                             Spacer()
                             Button("Discard") { calendar.discard(event.uid) }.buttonStyle(.link)
                         }
@@ -305,9 +305,9 @@ struct EventEditor: View {
             HStack {
                 Button("Cancel") { perform(.close) }.help(EventAction.close.hint)
                 Spacer()
-                Button("Queue to save (\(EventAction.queue.key))") { perform(.queue) }
+                Button("Queue to sync (\(EventAction.queue.key))") { perform(.queue) }
                     .buttonStyle(.borderedProminent)
-                    .help("The event waits here until you press \(CalendarAction.save.key) to save it and send any invitations.")
+                    .help("The event waits here until you press \(CalendarAction.sync.key) to sync it and send any invitations.")
             }
             .padding(14)
         }

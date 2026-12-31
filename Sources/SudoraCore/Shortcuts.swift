@@ -11,7 +11,7 @@ enum Shortcuts {
         .toggleRead: ["U"], .push: ["P"], .archive: ["E"], .delete: ["D", "⌫"], .spam: ["!"], .undo: ["⌘Z"],
         .images: ["V"], .senderImages: ["⇧V"], .openAttachment: ["O"], .accept: ["Y"], .maybe: ["M"], .decline: ["N"], .sender: ["I"],
         .compose: ["C", "⌘N"], .edit: ["↩"], .reply: ["R"], .replyAll: ["A"], .forward: ["F"],
-        .save: ["$"], .pushed: ["⇧P"], .search: ["/"], .folders: ["G"], .refresh: ["⌘R"], .commands: ["⌘K", "?"]
+        .sync: ["$"], .pushed: ["⇧P"], .search: ["/"], .folders: ["G"], .refresh: ["⌘R"], .commands: ["⌘K", "?"]
     ]
 
     static let mailWriting: [WritingAction: [String]] = [
@@ -24,7 +24,7 @@ enum Shortcuts {
         .next: ["J", "↓"], .previous: ["K", "↑"], .forward: ["→", "]", "Page Down"], .back: ["←", "[", "Page Up"],
         .today: ["T"], .goTo: ["G"], .day: ["1"], .week: ["2"], .month: ["3"], .agenda: ["4"],
         .new: ["C", "⌘N"], .edit: ["↩", "E"], .delete: ["D", "⌫"], .accept: ["Y"], .maybe: ["M"], .decline: ["N"], .link: ["O"], .write: ["R"],
-        .save: ["$"], .undo: ["⌘Z"], .updates: ["U"], .search: ["/"], .calendars: ["L"], .refresh: ["⌘R"], .commands: ["⌘K", "?"], .close: ["Esc"]
+        .sync: ["$"], .undo: ["⌘Z"], .updates: ["U"], .search: ["/"], .calendars: ["L"], .refresh: ["⌘R"], .commands: ["⌘K", "?"], .close: ["Esc"]
     ]
 
     static let calendarWriting: [EventAction: [String]] = [
