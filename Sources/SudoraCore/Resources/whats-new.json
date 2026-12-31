@@ -3,6 +3,10 @@
     "date": "2026-12-30",
     "notes": [
       {
+        "title": "Answers to your invitations",
+        "text": "An email that accepts or declines your invitation now says so at the top. Press Y to update the guest list on your calendar, and Y again to take it back. Invitations can be answered with Y, M for maybe and N. $ in mail now saves calendar changes too, after showing them."
+      },
+      {
         "title": "Google Calendar",
         "text": "Connect a Google calendar beside your others: open the calendar with ⌘2, press ⌘K and choose “Connect a calendar account…”. Google hasn’t reviewed Sudora yet, so it may show a warning when you sign in. The list on the left shows what’s still downloading, and events around today come first."
       },

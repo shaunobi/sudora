@@ -466,6 +466,33 @@ public struct Meeting: Equatable, Sendable {
         }
     }
 
+    mutating func restore(_ guest: Address, from base: Meeting, at key: EventTime?) {
+        let id = guest.email.lowercased()
+        func isTheirs(_ line: String) -> Bool { Invitation.name(line) == "ATTENDEE" && Component.address(line) == id }
+        events = events.compactMap { event in
+            let date = self.key(event)?.date
+            guard date == key?.date || key == nil && master == nil else { return event }
+            let old = base.events.first { base.key($0)?.date == date }, line = (old ?? base.master)?.lines.first(where: isTheirs)
+            var event = event
+            event.lines = event.lines.compactMap { isTheirs($0) ? line : $0 }
+            if old == nil, let key {
+                var plain = base
+                plain.override(key) { _ in }
+                if plain.events.last?.lines == event.lines { return nil }
+            }
+            return event
+        }
+    }
+
+    func date(near key: EventTime) -> EventTime? {
+        let found = occurrences(in: key.date.addingTimeInterval(-86400 * 60)..<key.date.addingTimeInterval(86400 * 60), calendar: URL(fileURLWithPath: "/")).compactMap(\.key)
+        if let same = found.first(where: { $0.date == key.date }) { return same }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = key.zone ?? .current
+        let near = found.filter { calendar.isDate($0.date, inSameDayAs: key.date) }
+        return near.count == 1 ? near[0] : nil
+    }
+
     mutating func take(_ invitation: Meeting) {
         let old = self
         var incoming = invitation.events

@@ -54,6 +54,15 @@ public struct CalendarUpdate: Identifiable, Equatable, Sendable {
     let text: String?
 }
 
+public struct GuestAnswer: Equatable, Sendable {
+    public enum State: Sendable { case open, queued, recorded, replaced, changed, missing, notMine }
+    public let guest: Guest
+    public let state: State
+    public let event: CalendarEvent?
+    public let update: CalendarUpdate?
+    public var proposes: Bool { update?.kind == .proposal }
+}
+
 actor CalendarDatabase {
     struct Entry: Sendable {
         let url: URL, calendar: URL, tag: String, text: String, saved: Date

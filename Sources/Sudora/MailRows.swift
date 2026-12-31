@@ -390,7 +390,7 @@ struct MessageRow: View {
 
     @ViewBuilder private var details: some View {
         if let content = mail.contents[message.id] {
-            if let invitation = mail.invitation(message.id) { InvitationCard(invitation: invitation, queued: mail.answer(to: message.id)?.answer, mail: mail) }
+            if let invitation = mail.invitation(message.id) { InvitationCard(message: message, invitation: invitation, queued: mail.answer(to: message.id)?.answer, mail: mail) }
             if mail.readings[message.id]?.remoteImages == true, message.draft == nil { images }
             MailBody(id: message.id, content: content, reading: mail.readings[message.id], images: mail.showsImages(message.id),
                      inline: mail.inline[message.id] ?? [:], near: near || focused, mail: mail)
@@ -444,6 +444,7 @@ struct MessageRow: View {
 
 @MainActor
 private struct InvitationCard: View {
+    let message: MailMessage
     let invitation: Invitation
     let queued: Invitation.Answer?
     @ObservedObject var mail: MailStore
@@ -464,27 +465,74 @@ private struct InvitationCard: View {
         .buttonStyle(.bordered)
         .tint(queued == answer ? .deepTurquoise : nil)
         .accessibilityAddTraits(queued == answer ? .isSelected : [])
-        .disabled(!mail.canPerform(action))
+        .disabled(!mail.canPerform(action)).help(action.hint)
+    }
+
+    private var guest: Guest? { invitation.answer(from: Address(name: message.name, email: message.address)) }
+    private var found: GuestAnswer? { mail.guestAnswers[message.id] }
+
+    private func name(_ guest: Guest) -> String { guest.id == message.address.lowercased() && !message.name.isEmpty ? message.name : guest.address.label }
+
+    private var outcome: String {
+        guard let found else { return mail.events?.connected == true ? "" : "Connect a calendar to record this answer." }
+        switch found.state {
+        case .open: return found.proposes ? "Press R to reply, or change the time in the calendar." : found.update?.warning ?? ""
+        case .queued: return "Saved when you press $. Y takes it back."
+        case .recorded where found.guest.status == .waiting: return "This message doesn’t include an answer."
+        case .recorded: return "Your calendar already shows this answer."
+        case .replaced: return "\(name(found.guest)) sent a newer answer."
+        case .changed: return "The event has changed since this answer."
+        case .missing: return "This event isn’t on your calendar."
+        case .notMine: return "Someone else organizes this event."
+        }
+    }
+
+    private var recording: some View {
+        HStack(spacing: 10) {
+            if let found, !found.proposes, found.state == .open || found.state == .queued {
+                Button { mail.clicked(message.id); mail.perform(.accept) } label: {
+                    if found.state == .queued { Label("Update guest list", systemImage: "checkmark") } else { Text("Update guest list (Y)") }
+                }
+                .buttonStyle(.bordered).tint(found.state == .queued ? .deepTurquoise : nil)
+                .disabled(Stage.current == .reading)
+                .accessibilityAddTraits(found.state == .queued ? .isSelected : [])
+            }
+            if found?.state == .open, found?.update?.warning != nil { Label(outcome, systemImage: "exclamationmark.triangle.fill").font(.callout) }
+            else if found?.state == .recorded { Label(outcome, systemImage: "checkmark").font(.callout).foregroundStyle(.secondary) }
+            else { Text(outcome).font(.callout).foregroundStyle(.secondary) }
+            if let event = found?.event { Button("Show in calendar") { mail.events?.show(event) }.buttonStyle(.link).font(.callout) }
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label(invitation.title, systemImage: invitation.isCancelled ? "calendar.badge.minus" : "calendar")
+            if let guest {
+                Label { Text(name(guest) + (invitation.proposes ? " suggests another time" : ": " + guest.status.word.lowercased())) } icon: {
+                    Image(systemName: invitation.proposes ? "clock.arrow.2.circlepath" : guest.status.symbol).foregroundStyle(guest.status.color)
+                }
                 .font(.headline)
+                Text(found?.event?.title ?? invitation.title).fontWeight(.medium)
+            } else {
+                Label(invitation.title, systemImage: invitation.isCancelled ? "calendar.badge.minus" : "calendar")
+                    .font(.headline)
+            }
             Text(time + (invitation.repeats ? "  ·  Repeats" : ""))
             if !invitation.place.isEmpty { Text(invitation.place).foregroundStyle(.secondary).textSelection(.enabled) }
-            if let organizer = invitation.organizer {
+            if !invitation.isAnswer, let organizer = invitation.organizer {
                 Text("From \(organizer.label)  ·  \(invitation.guests) \(invitation.guests == 1 ? "guest" : "guests")").foregroundStyle(.secondary)
             }
             if let note = invitation.zoneNote { Label(note, systemImage: "exclamationmark.triangle").font(.callout) }
-            if invitation.isCancelled {
+            if invitation.isAnswer {
+                recording.frame(minHeight: 26).padding(.top, 3)
+            } else if invitation.isCancelled {
                 Text("This meeting was cancelled.").fontWeight(.medium)
             } else if invitation.isRequest {
                 HStack(spacing: 10) {
                     answer(.accept, "Accept", .accept)
+                    answer(.maybe, "Maybe", .maybe)
                     answer(.decline, "Decline", .decline)
                     if let queued {
-                        Text("Your reply waits until you press $. Click \(queued == .accept ? "Accept" : "Decline") again to take it back.")
+                        Text("Your reply waits until you press $. Press \(queued == .accept ? "Y" : queued == .maybe ? "M" : "N") again to take it back.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }

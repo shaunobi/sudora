@@ -59,7 +59,7 @@ The mail server tells Sudora about new inbox mail right away if it supports IMAP
 
 Changes to mail wait on your Mac, and threads to archive or delete carry a mark. The Save button counts everything that’s waiting. Press **$** to see the list and save it to the mail server. Delete moves mail to Trash, and Sudora never empties Trash. Spam moves to the server’s Junk folder. Marking a thread in Junk again moves it back to the inbox. Sudora never reports spam or unsubscribes.
 
-Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. ⌘V or dragging puts pictures and screenshots in the text at full quality. Every message also carries a plain text version. A reply or forward stays in the thread it came from. ↩ reopens a thread’s unsent draft from any of its messages. ⌘↩ puts a message in line to send and returns you to the message you were on, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Replies to invitations wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
+Messages are written in the reader, as part of their thread, with bold, italic, underline, lists and links. Start a line with “- ” or “1. ” for a list. The original message keeps its look below your reply. Arrow down into it to trim it or write between its lines, or choose “Leave out” to send without it. ⌘V or dragging puts pictures and screenshots in the text at full quality. Every message also carries a plain text version. A reply or forward stays in the thread it came from. ↩ reopens a thread’s unsent draft from any of its messages. ⌘↩ puts a message in line to send and returns you to the message you were on, and you can still edit it. It’s sent only when you press **$** and confirm, after a last look at every recipient. Answers to invitations (Y, M for maybe, N) wait the same way, and an accepted meeting goes on your calendar when its reply is sent. Quitting never sends anything.
 
 | Keys | Action |
 | --- | --- |
@@ -83,6 +83,7 @@ Messages are written in the reader, as part of their thread, with bold, italic, 
 | V · ⇧V | Load images in this message, always load them from this sender. ⇧V again stops. |
 | . | Show or hide quoted text. |
 | O · I | Open the attachment, show the sending app. |
+| Y · M · N | Answer an invitation yes, maybe or no. On a guest’s answer, Y updates the guest list. The same key takes it back. |
 | ⌘K or ? | Every command. |
 
 Designed email appears as it was designed, with scripts off and internet images blocked until you press V. ⇧V always loads them for that sender, except in Junk. The list of senders stays on your Mac.
@@ -91,7 +92,7 @@ Designed email appears as it was designed, with scripts off and internet images 
 
 ⌘1 shows mail and ⌘2 shows the calendar, as a day, week, month or list. Each screen keeps its place while you use the other.
 
-New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then save and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them.
+New events, edits, deletions and answers wait on your Mac like mail does. Press **$** to see each change and everyone who will be told, then save and send. Sudora sends the invitations, updates and cancellations itself, from your mail account. Invitations, answers and cancellations that arrive by mail wait under **Updates** until you apply them. You can also apply an answer from its email: Y updates the guest list, and **$** in mail saves calendar changes along with the rest.
 
 When you invite people, the editor shows when each of them is busy that day and offers the next weekday time between 9 and 5 when everyone is free (⇧⌘F). It uses calendars they share with you and servers that answer busy-time requests. It says so when it can’t see someone’s schedule.
 

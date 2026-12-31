@@ -195,14 +195,17 @@ struct WhatsNewPanel: View {
 struct ReviewPanel: View {
     let changes: [QueuedChange]
     let sending: [Sending]
+    let dates: [CalendarChange]
     @ObservedObject var mail: MailStore
 
     private var ready: [Sending] { sending.filter(\.review.blocking.isEmpty) }
+    private var posts: Int { dates.flatMap(\.posts).count { $0.state != .sent } }
 
     private var title: String {
-        let save = "\(changes.count.formatted()) \(changes.count == 1 ? "change" : "changes") to the mail server"
-        let send = "\(ready.count.formatted()) \(ready.count == 1 ? "message" : "messages")"
-        return sending.isEmpty ? "Save \(save)?" : changes.isEmpty ? "Send \(send)?" : "Send \(send) and save \(save)?"
+        let saves = dates.count { !$0.saved }, count = changes.count + saves
+        let save = "\(count.formatted()) \(saves == count ? "calendar " : "")\(count == 1 ? "change" : "changes")" + (saves == 0 ? " to the mail server" : "")
+        let messages = ready.count + posts, send = "\(messages.formatted()) \(messages == 1 ? "message" : "messages")"
+        return sending.isEmpty && posts == 0 ? "Save \(save)?" : count == 0 ? "Send \(send)?" : "Send \(send) and save \(save)?"
     }
 
     private func message(_ item: Sending) -> some View {
@@ -219,7 +222,7 @@ struct ReviewPanel: View {
             Text(item.draft.subject.isEmpty ? "(No subject)" : item.draft.subject).fontWeight(.semibold)
             Text(item.draft.body.trimmingCharacters(in: .whitespacesAndNewlines)).lineLimit(8).foregroundStyle(.secondary)
             if let answer = item.draft.answer {
-                Label(answer == .accept ? "Adds the meeting to \(mail.calendar?.name ?? "your calendar")."
+                Label(answer != .decline ? "Adds the meeting to \(mail.calendar?.name ?? "your calendar")."
                       : "If the meeting is on your calendar, it’s marked as declined.", systemImage: "calendar")
             }
             if let wait = item.draft.wait, wait > .now { Label("Comes back if there’s no reply by \(MailDate.later(wait)).", systemImage: "clock") }
@@ -266,6 +269,10 @@ struct ReviewPanel: View {
                             .font(.headline).foregroundStyle(Color.deepTurquoise).padding(.top, 10)
                         ForEach(sending) { message($0) }
                     }
+                    if !dates.isEmpty {
+                        Label("Calendar (\(dates.count.formatted()))", systemImage: "calendar").font(.headline).foregroundStyle(Color.deepTurquoise).padding(.top, 10)
+                        ForEach(dates) { CalendarChangeRow(change: $0, calendars: mail.events?.calendars ?? []) }
+                    }
                     section("Move to Trash", rows({ $0.move == .delete }), .rose, "trash.fill")
                     section("Archive", rows({ $0.move == .archive }), .violet, "archivebox.fill")
                     section("Move to Junk as spam", rows({ $0.move == .spam }), .ink, "xmark.bin.fill")
@@ -280,9 +287,9 @@ struct ReviewPanel: View {
             HStack {
                 Spacer()
                 Button("Not yet") { mail.panel = nil }.keyboardShortcut(.cancelAction)
-                Button(sending.isEmpty ? "Save changes" : changes.isEmpty ? "Send" : "Save and send") { mail.apply(changes, sending) }
+                Button(sending.isEmpty && posts == 0 ? "Save changes" : changes.isEmpty && dates.allSatisfy(\.saved) ? "Send" : "Save and send") { mail.apply(changes, sending, dates) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(mail.applyProblem != nil || changes.isEmpty && ready.isEmpty)
+                    .disabled(mail.applyProblem != nil || changes.isEmpty && ready.isEmpty && dates.isEmpty)
             }
         }
         .padding(24)

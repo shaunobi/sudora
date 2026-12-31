@@ -23,7 +23,7 @@ enum MailAction: CaseIterable {
     case listDown, listUp, listPageDown, listPageUp
     case toggleRead, push, pushed, archive, delete, spam, undo, save
     case compose, edit, reply, replyAll, forwardMail
-    case images, senderImages, quote, openAttachment, accept, decline, sender
+    case images, senderImages, quote, openAttachment, accept, maybe, decline, sender
     case search, folders, startReadThrough, startTriage, refresh, commands, whatsNew, calendar, changeSignIn, removeAccount
 
     enum Group: String, CaseIterable {
@@ -82,8 +82,9 @@ enum MailAction: CaseIterable {
         case .senderImages: Spec(.message, "Always load images from this sender, or stop", MailKey("V", shift: true))
         case .quote: Spec(.reader, "Show or hide quoted text", MailKey("."))
         case .openAttachment: Spec(.message, "Open first attachment", MailKey("O"))
-        case .accept: Spec(.message, "Accept invitation or take it back")
-        case .decline: Spec(.message, "Decline invitation or take it back")
+        case .accept: Spec(.message, "Accept invitation or update the guest list, or take it back", MailKey("Y"))
+        case .maybe: Spec(.message, "Answer maybe or take it back", MailKey("M"))
+        case .decline: Spec(.message, "Decline invitation or take it back", MailKey("N"))
         case .sender: Spec(.message, "Show sending app", MailKey("I"))
         case .compose: Spec(.write, "New message", MailKey("C"), MailKey("N", command: true))
         case .edit: Spec(.write, "Edit unsent message", MailKey("↩"))

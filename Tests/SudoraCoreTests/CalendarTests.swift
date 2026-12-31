@@ -678,5 +678,78 @@ final class CalendarTests: XCTestCase {
         updates = try await account.updates()
         XCTAssertTrue(updates.isEmpty)
     }
+
+    func testAnswersAreRecordedFromTheirEmail() async throws {
+        let server = try PracticeServer()
+        let (account, connection, sender, home) = try await account(server)
+        let hosted = Meeting(soon([Self.elena, Self.bo]), own: Self.own), file = home.appendingPathComponent("h.ics")
+        try await connection.put(hosted.text, at: file, tag: nil)
+        _ = try await account.refresh()
+        func reply(_ status: Guest.Status, _ guest: Address, minutes: Double = 0, from: Address? = nil, at key: EventTime? = nil, of meeting: Meeting? = nil) -> (text: String, message: MailMessage) {
+            var answered = meeting ?? hosted
+            answered.answer(status, own: guest, at: key)
+            let mail = Scheduling.mails(from: meeting ?? hosted, to: answered, own: guest)[0], who = from ?? guest
+            return (mail.calendar, MailMessage(id: UUID().uuidString, folder: 1, name: who.name, address: who.email, date: Date(timeIntervalSinceNow: minutes * 60), preview: "", sent: false,
+                                               movable: true, hasAttachments: false, guess: nil, unreadOnServer: true, flags: .init(isNew: true, unread: true)))
+        }
+        func read(_ item: (text: String, message: MailMessage)) async throws -> GuestAnswer {
+            let found = try await account.answer(in: item.text, of: item.message)
+            return try XCTUnwrap(found)
+        }
+        let yes = reply(.accepted, Self.elena), no = reply(.declined, Self.bo)
+        var first = try await read(yes), second = try await read(no)
+        XCTAssertEqual([first.state, second.state], [.open, .open])
+        XCTAssertEqual([first.guest.status, second.guest.status], [.accepted, .declined])
+        try await account.apply(XCTUnwrap(first.update))
+        try await account.apply(XCTUnwrap(second.update))
+        first = try await read(yes)
+        XCTAssertEqual(first.state, .queued)
+        try await account.takeBack(XCTUnwrap(first.update))
+        (first, second) = (try await read(yes), try await read(no))
+        XCTAssertEqual([first.state, second.state], [.open, .queued], "Taking one back leaves the other.")
+        try await account.takeBack(XCTUnwrap(second.update))
+        var changes = try await account.changes()
+        XCTAssertTrue(changes.isEmpty)
+
+        try await account.apply(XCTUnwrap(first.update))
+        let review = try await account.review()
+        XCTAssertTrue(review.flatMap(\.posts).isEmpty)
+        _ = try await account.apply(review, sender: sender)
+        first = try await read(yes)
+        XCTAssertEqual(first.state, .recorded)
+        let copy = try await connection.files([file], in: home)[0]
+        XCTAssertEqual(Meeting(copy.text)?.main?.guests.first { $0.id == Self.elena.email }?.status, .accepted)
+        let state = try await server.state()
+        XCTAssertTrue(state.sent.isEmpty)
+
+        let forged = try await read(reply(.accepted, Self.bo, from: Self.elena))
+        XCTAssertNotNil(forged.update?.warning)
+        let stranger = try await read(reply(.accepted, Self.elena, of: Meeting(soon([Self.elena]), own: Self.own)))
+        XCTAssertEqual(stranger.state, .missing)
+        let theirs = Meeting(soon([Self.own, Self.bo]), own: Self.elena)
+        try await connection.put(theirs.text, at: home.appendingPathComponent("t.ics"), tag: nil)
+
+        var weekly = soon([Self.elena])
+        weekly.rule = Repeat("FREQ=DAILY;COUNT=3")
+        let series = Meeting(weekly, own: Self.own)
+        try await connection.put(series.text, at: home.appendingPathComponent("s.ics"), tag: nil)
+        _ = try await account.refresh()
+        let other = try await read(reply(.accepted, Self.bo, of: theirs))
+        XCTAssertEqual(other.state, .notMine)
+        let key = try XCTUnwrap(series.occurrences(in: ahead, calendar: home).sorted { $0.start < $1.start }[1].key)
+        var single = reply(.declined, Self.elena, at: key, of: series)
+        single.text = single.text.replacing(/(RECURRENCE-ID[^:]*:\d{8}T)\d{6}Z?/) { $0.1 + "000000" }
+        var one = try await read(single)
+        XCTAssertEqual(one.state, .open)
+        XCTAssertEqual(one.update?.key?.date, key.date, "Some servers name only the day.")
+        try await account.apply(XCTUnwrap(one.update))
+        let shown = try await account.occurrences(in: ahead).filter { $0.event.uid == series.uid }.sorted { $0.start < $1.start }
+        XCTAssertEqual(shown.map { $0.event.guest([Self.elena.email])?.status }, [.waiting, .declined, .waiting])
+        one = try await read(single)
+        XCTAssertEqual(one.state, .queued)
+        try await account.takeBack(XCTUnwrap(one.update))
+        changes = try await account.changes()
+        XCTAssertTrue(changes.isEmpty)
+    }
     #endif
 }

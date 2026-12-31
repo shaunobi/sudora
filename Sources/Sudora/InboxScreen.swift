@@ -52,7 +52,7 @@ struct InboxScreen: View {
                 case .folders: FolderChooser(mail: mail)
                 case .push: LaterChooser(mail: mail)
                 case .pushed: PushedChooser(mail: mail)
-                case .review(let changes, let sending): ReviewPanel(changes: changes, sending: sending, mail: mail)
+                case .review(let changes, let sending, let dates): ReviewPanel(changes: changes, sending: sending, dates: dates, mail: mail)
                 case .calendar: CalendarPanel(mail: mail)
                 case .whatsNew(let news): WhatsNewPanel(news: news, mail: mail)
                 case .evidence: if let guess = mail.inbox?.message.guess { evidence(guess) }
@@ -199,6 +199,7 @@ struct InboxScreen: View {
             hint("D", "Delete")
             hint("P", mail.waitsForReply ? "Wait for reply" : "Push to later")
             hint("R", "Reply")
+            if mail.canPerform(.maybe) { hint("Y M N", "Answer") } else if mail.canPerform(.accept) { hint("Y", "Update guest list") }
             hint("$", "Save")
             hint("/", "Search")
             ViewThatFits(in: .horizontal) {

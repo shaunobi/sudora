@@ -2,7 +2,10 @@ import Foundation
 
 public struct Invitation: Equatable, Sendable {
     public enum Answer: String, Codable, Sendable {
-        case accept = "ACCEPTED", decline = "DECLINED"
+        case accept = "ACCEPTED", maybe = "TENTATIVE", decline = "DECLINED"
+
+        var word: String { switch self { case .accept: "Accepted"; case .maybe: "Tentative"; case .decline: "Declined" } }
+        var phrase: String { self == .maybe ? "tentatively accepted" : word.lowercased() }
     }
 
     public let method: String
@@ -16,11 +19,21 @@ public struct Invitation: Equatable, Sendable {
     public let allDay: Bool
     public let repeats: Bool
     public let zoneNote: String?
+    let people: [Guest]
     let lines: [String]
     let recurrenceID: String?
 
     public var isRequest: Bool { method == "REQUEST" }
     public var isCancelled: Bool { method == "CANCEL" }
+    public var isAnswer: Bool { method == "REPLY" || proposes }
+    public var proposes: Bool { method == "COUNTER" }
+
+    public func answer(from sender: Address) -> Guest? { isAnswer ? Self.answer(in: people, from: sender) : nil }
+
+    static func answer(in people: [Guest], from sender: Address) -> Guest? {
+        let theirs = people.filter { $0.id == sender.email.lowercased() }
+        return theirs.first { $0.status != .waiting } ?? theirs.first ?? people.first
+    }
 
     public init?(_ text: String) {
         lines = Self.unfold(text)
@@ -37,6 +50,7 @@ public struct Invitation: Equatable, Sendable {
         repeats = value("RRULE") != nil
         organizer = event.first { Self.name($0) == "ORGANIZER" }.flatMap(Self.person)
         guests = event.filter { Self.name($0) == "ATTENDEE" }.count
+        people = event.filter { Self.name($0) == "ATTENDEE" }.compactMap(Guest.init)
         let first = event.first { Self.name($0) == "DTSTART" }.map(Self.moment)
         let last = event.first { Self.name($0) == "DTEND" }.map(Self.moment)
         start = first?.date

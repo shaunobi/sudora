@@ -10,7 +10,7 @@ struct Sending: Identifiable {
 }
 
 enum MailPanel: Identifiable {
-    case commands, folders, push, pushed, evidence, calendar, whatsNew([ReleaseNotes]), review([QueuedChange], [Sending])
+    case commands, folders, push, pushed, evidence, calendar, whatsNew([ReleaseNotes]), review([QueuedChange], [Sending], [CalendarChange])
     var id: String {
         switch self {
         case .commands: "commands"
@@ -117,8 +117,12 @@ enum MailPanel: Identifiable {
 
     init() { Task { await open() } }
 
+    @Published var guestAnswers: [String: GuestAnswer] = [:]
+    @Published var eventsQueued = 0
+    weak var events: CalendarStore?
+
     var title: String? { isMainList ? nil : folder?.name }
-    var queued: Int { changed + pushing.count + drafts.count { $0.status == .waiting } }
+    var queued: Int { changed + pushing.count + drafts.count { $0.status == .waiting } + eventsQueued }
     var own: Address { Address(name: settings?.name ?? "", email: settings?.email ?? "me@localhost") }
     var editor: Draft? {
         drafts.first { $0.id == editing && $0.key(own: own.email) == inbox?.message.id }
@@ -683,7 +687,7 @@ enum MailPanel: Identifiable {
 
     func enabled(_ action: MailAction) -> Bool {
         if phase == .sample, [.search, .folders, .refresh, .calendar, .changeSignIn, .removeAccount].contains(action) { return false }
-        if action == .save { return queued > 0 && !busy }
+        if action == .save { return queued > 0 && !busy && events?.applying == nil }
         if [.nextInbox, .previousInbox].contains(action) { return inboxes.count > 1 }
         if action == .pushed { return phase == .ready && isMainList }
         if action == .undo, lastPush != nil { return true }
@@ -716,7 +720,9 @@ enum MailPanel: Identifiable {
         case .senderImages: return readings[inbox.message.id]?.remoteImages == true && inbox.message.draft == nil && folder?.role != .junk
         case .quote: return readings[inbox.message.id]?.quoted != nil
         case .openAttachment: return content?.attachments.isEmpty == false && account != nil
-        case .accept, .decline: return invitation(inbox.message.id)?.isRequest == true && account != nil && !busy
+        case .accept where guestAnswers[inbox.message.id] != nil:
+            return Stage.current == .full && !busy && events?.applying == nil && guestAnswers[inbox.message.id].map { [.open, .queued].contains($0.state) && !$0.proposes } == true
+        case .accept, .maybe, .decline: return invitation(inbox.message.id)?.isRequest == true && account != nil && !busy
         case .reply, .replyAll, .forwardMail: return content != nil
         default: return true
         }
@@ -876,7 +882,8 @@ enum MailPanel: Identifiable {
         case .openAttachment:
             if let part = contents[value.message.id]?.attachments.first { open(part, of: value.message) }
             return
-        case .accept, .decline: answer(action == .accept ? .accept : .decline); return
+        case .accept where guestAnswers[value.message.id] != nil: guestAnswers[value.message.id].map { events?.record($0) }; return
+        case .accept, .maybe, .decline: answer(action == .accept ? .accept : action == .maybe ? .maybe : .decline); return
         case .reply: respond(.reply, value.message); return
         case .replyAll: respond(.replyAll, value.message); return
         case .forwardMail: respond(.forward, value.message); return
@@ -912,7 +919,7 @@ enum MailPanel: Identifiable {
 
     private func review() {
         if phase == .sample, let inbox {
-            panel = .review(inbox.changes, [])
+            panel = .review(inbox.changes, [], [])
             return
         }
         Task {
@@ -921,7 +928,8 @@ enum MailPanel: Identifiable {
                 let changes = try await database?.changes() ?? []
                 var sending: [Sending] = []
                 for draft in drafts where draft.status == .waiting { sending.append(Sending(draft: draft, review: await check(draft))) }
-                if changes.isEmpty, sending.isEmpty { startOver(); reload() } else { panel = .review(changes, sending) }
+                let dates = try await events?.reviewed() ?? []
+                if changes.isEmpty, sending.isEmpty, dates.isEmpty { startOver(); reload() } else { panel = .review(changes, sending, dates) }
             } catch { problem = error.localizedDescription }
         }
     }
@@ -941,9 +949,11 @@ enum MailPanel: Identifiable {
         return account == nil ? "Sign in to save changes." : nil
     }
 
-    func apply(_ changes: [QueuedChange], _ sending: [Sending]) {
+    func apply(_ changes: [QueuedChange], _ sending: [Sending], _ dates: [CalendarChange]) {
         guard let account, let database, applyProblem == nil else { return }
         panel = nil
+        if !dates.isEmpty { events?.save(dates) }
+        if changes.isEmpty, sending.isEmpty, pushing.isEmpty { return }
         busy = true
         status = sending.isEmpty ? "Saving changes…" : "Sending…"
         applying = Task {
@@ -974,6 +984,7 @@ enum MailPanel: Identifiable {
             busy = false
             reload()
             Task { await account.refresh() }
+            if sending.contains(where: { $0.draft.answer != nil }) { events?.perform(.refresh) }
         }
     }
 
@@ -1009,7 +1020,7 @@ enum MailPanel: Identifiable {
         let queued = self.answer(to: message.id)
         if let queued, queued.answer == answer { remove(queued); return }
         if let sendProblem { problem = sendProblem; return }
-        if answer == .accept && calendar == nil { panel = .calendar; return }
+        if answer != .decline && calendar == nil { panel = .calendar; return }
         guard var draft = Outgoing.answer(answer, to: message, content: content, own: own) else {
             problem = "This invitation doesn’t say who to reply to."
             return

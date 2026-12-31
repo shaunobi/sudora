@@ -31,8 +31,8 @@ extension Outgoing {
         guard let text = content.calendar, let invitation = Invitation(text), let organizer = invitation.organizer else { return nil }
         var draft = Outgoing.draft(.reply, to: message, content: content, own: own.email)
         draft.to = join([organizer])
-        draft.subject = (answer == .accept ? "Accepted: " : "Declined: ") + invitation.title
-        draft.body = "\(own.label) has \(answer == .accept ? "accepted" : "declined") this invitation."
+        draft.subject = answer.word + ": " + invitation.title
+        draft.body = "\(own.label) has \(answer.phrase) this invitation."
         draft.quote = nil
         (draft.invitation, draft.answer) = (text, answer)
         (draft.state, draft.queuedAt) = (.waiting, .now)

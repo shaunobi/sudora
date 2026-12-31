@@ -110,19 +110,46 @@ struct CalendarReview: View {
         return posts.isEmpty ? "Save \(save)?" : saves == 0 ? "Send \(send)?" : "Save \(save) and send \(send)?"
     }
 
-    private func word(_ change: CalendarChange) -> (String, String, Color) {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.bold())
+            ScrollView { LazyVStack(spacing: 8) { ForEach(changes) { CalendarChangeRow(change: $0, calendars: calendar.calendars) } } }
+            if let problem { Label(problem, systemImage: "info.circle").foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button("Not yet") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
+                Button(posts.isEmpty ? "Save changes" : saves == 0 ? "Send" : "Save and send") { calendar.save(changes) }
+                    .keyboardShortcut(.defaultAction).disabled(problem != nil)
+            }
+        }
+        .padding(24)
+        .frame(width: 600, height: 480)
+    }
+}
+
+@MainActor
+struct CalendarChangeRow: View {
+    let change: CalendarChange
+    let calendars: [CalendarInfo]
+
+    private var answers: [Guest] {
+        let before = change.before?.guests ?? []
+        return (change.after?.guests ?? []).filter { guest in before.contains { $0.id == guest.id && $0.status != guest.status } }
+    }
+
+    private var word: (String, String, Color) {
         if change.deletes { return ("Delete", "trash.fill", .rose) }
         if change.isNew { return ("Add", "plus.circle.fill", .deepTurquoise) }
         return ("Change", "pencil.circle.fill", .violet)
     }
 
-    private func row(_ change: CalendarChange) -> some View {
-        let (verb, symbol, color) = word(change), event = change.after ?? change.before
+    var body: some View {
+        let (verb, symbol, color) = word, event = change.after ?? change.before
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Label(verb, systemImage: symbol).font(.headline).foregroundStyle(color)
                 Spacer()
-                Text(calendar.calendars.first { $0.url == change.calendar }?.name ?? "").foregroundStyle(.secondary)
+                Text(calendars.first { $0.url == change.calendar }?.name ?? "").foregroundStyle(.secondary)
             }
             if let event {
                 Text(event.title.isEmpty ? "(No title)" : event.title).fontWeight(.semibold)
@@ -131,6 +158,7 @@ struct CalendarReview: View {
                     Text("Was " + EventWords.when(before).replacingOccurrences(of: "\n", with: ", ")).foregroundStyle(.secondary)
                 }
             }
+            ForEach(answers) { Label($0.address.label + ": " + $0.status.word.lowercased(), systemImage: $0.status.symbol) }
             if change.saved { Label("Already saved. Only the messages are left.", systemImage: "checkmark") }
             if change.extraCopies > 0 {
                 Label("Also deletes \(change.extraCopies) duplicate \(change.extraCopies == 1 ? "copy" : "copies")", systemImage: "square.on.square.dashed")
@@ -157,22 +185,6 @@ struct CalendarReview: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: 10))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.title2.bold())
-            ScrollView { LazyVStack(spacing: 8) { ForEach(changes) { row($0) } } }
-            if let problem { Label(problem, systemImage: "info.circle").foregroundStyle(.secondary) }
-            HStack {
-                Spacer()
-                Button("Not yet") { calendar.panel = nil }.keyboardShortcut(.cancelAction)
-                Button(posts.isEmpty ? "Save changes" : saves == 0 ? "Send" : "Save and send") { calendar.save(changes) }
-                    .keyboardShortcut(.defaultAction).disabled(problem != nil)
-            }
-        }
-        .padding(24)
-        .frame(width: 600, height: 480)
     }
 }
 

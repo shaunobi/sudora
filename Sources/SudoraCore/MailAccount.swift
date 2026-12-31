@@ -395,7 +395,7 @@ public actor MailAccount {
             if let calendar, let calendarPassword {
                 try await CalendarServer(user: calendar.user, password: calendarPassword)
                     .save(invitation, answer: answer, own: settings.email, in: calendar.calendar)
-            } else if answer == .accept {
+            } else if answer != .decline {
                 throw MailError.missing("Connect your calendar first, so the meeting can be added to it.")
             }
             extra.append(Outgoing.Piece(type: "text/calendar; charset=utf-8; method=REPLY", headers: [],

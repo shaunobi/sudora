@@ -73,6 +73,7 @@ import UserNotifications
     private var polling: Task<Void, Never>?
     private var loading: Task<Void, Never>?
     private var finding: Task<Void, Never>?
+    private var answering: Task<Void, Never>?
     private var afterPanel: (@MainActor () -> Void)?
     private var place: (id: String, offset: CGFloat)?
     private var signIn: ASWebAuthenticationSession?
@@ -81,11 +82,13 @@ import UserNotifications
     init(mail: MailStore) {
         self.mail = mail
         super.init()
+        mail.events = self
         if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
         mail.$phase.combineLatest(mail.$calendar).debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in Task { await self?.follow() } }.store(in: &watching)
         mail.$inbox.debounce(for: .seconds(2), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in Task { await self?.readMail() } }.store(in: &watching)
+        mail.$contents.debounce(for: .milliseconds(20), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.readAnswers() }.store(in: &watching)
         for name in [NSNotification.Name.NSSystemTimeZoneDidChange, .NSCalendarDayChanged] {
             NotificationCenter.default.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.reload() }.store(in: &watching)
         }
@@ -246,6 +249,34 @@ import UserNotifications
         if (try? await account.readMail(at: MailStore.home.appendingPathComponent("mail.sqlite"))) == true { reload() }
     }
 
+    private func readAnswers() {
+        answering?.cancel()
+        answering = Task {
+            guard let account, connected else { return }
+            var found: [String: GuestAnswer] = [:]
+            for message in mail.inbox?.thread.messages ?? [] where message.draft == nil && !message.sent && mail.invitation(message.id)?.isAnswer == true {
+                if let text = mail.contents[message.id]?.calendar { found[message.id] = try? await account.answer(in: text, of: message) }
+            }
+            if !Task.isCancelled, found != mail.guestAnswers { mail.guestAnswers = found }
+        }
+    }
+
+    func record(_ answer: GuestAnswer) {
+        guard let update = answer.update else { return }
+        act { try await answer.state == .queued ? $0.takeBack(update) : $0.apply(update) }
+    }
+
+    func show(_ event: CalendarEvent) { show(event.uid, at: event.start.date) }
+
+    private func show(_ uid: String, at start: Date) {
+        switchTo(mail: false)
+        go(to: start)
+        Task {
+            await loading?.value
+            select(loaded.first { $0.event.uid == uid && $0.start == start })
+        }
+    }
+
     static func range(_ layout: Layout, _ date: Date) -> Range<Date> {
         let calendar = Calendar.current
         switch layout {
@@ -281,7 +312,8 @@ import UserNotifications
                 if found != loaded { loaded = found }
                 if calendars != self.calendars { self.calendars = calendars }
                 if updates != self.updates { self.updates = updates }
-                (self.queued, self.canUndo) = (queued, canUndo)
+                (self.queued, self.canUndo, mail.eventsQueued) = (queued, canUndo, queued)
+                readAnswers()
                 if let selection { self.selection = found.first { $0.id == selection.id } ?? (results == nil ? nil : selection) }
                 if let update, !updates.contains(update) { self.update = nil }
                 remind(try await account.reminders())
@@ -436,10 +468,12 @@ import UserNotifications
     private func act(_ change: @escaping @Sendable (CalendarAccount) async throws -> Void) {
         guard let account else { return }
         Task {
-            do { try await change(account) } catch { problem = error.localizedDescription }
+            do { try await change(account) } catch { report(error.localizedDescription) }
             reload()
         }
     }
+
+    private func report(_ text: String) { if showing { problem = text } else { mail.problem = text } }
 
     func create(from start: Date? = nil, to end: Date? = nil, allDay: Bool = false) {
         guard let home, Stage.current == .full else { return }
@@ -548,6 +582,8 @@ import UserNotifications
         }
     }
 
+    func reviewed() async throws -> [CalendarChange] { try await account?.review() ?? [] }
+
     private func review() {
         guard let account else { return }
         Task {
@@ -569,8 +605,8 @@ import UserNotifications
             }
             do {
                 let outcome = try await account.apply(changes, sender: sender)
-                if !outcome.problems.isEmpty { problem = outcome.problems.joined(separator: "\n") }
-            } catch { problem = error.localizedDescription }
+                if !outcome.problems.isEmpty { report(outcome.problems.joined(separator: "\n")) }
+            } catch { report(error.localizedDescription) }
             status = ""
             applying = nil
             await refresh()
@@ -615,12 +651,7 @@ extension CalendarStore: UNUserNotificationCenterDelegate {
         guard let start = info["start"] as? Double, let uid = info["uid"] as? String else { return }
         await MainActor.run {
             NSApp.activate()
-            switchTo(mail: false)
-            go(to: Date(timeIntervalSince1970: start))
-            Task {
-                await loading?.value
-                select(loaded.first { $0.event.uid == uid && $0.start.timeIntervalSince1970 == start })
-            }
+            show(uid, at: Date(timeIntervalSince1970: start))
         }
     }
 }

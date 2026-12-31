@@ -420,11 +420,13 @@ public actor CalendarAccount {
                                                   calendar: URL(fileURLWithPath: "/")).contains(where: { $0.key?.date == key.date || $0.key == nil }) { continue }
                 add("request " + place, update(.cancelled, organizer, expecting: organizer))
             case "REPLY", "COUNTER":
-                guard let guest = event.guests.first, let old, existing?.main?.isOrganized(by: me) == true, turns.0 >= turns.1 else { continue }
-                let id = "reply " + place + guest.id
-                if meeting.root.value("METHOD")?.uppercased() == "COUNTER" { add(id, update(.proposal, guest.address, expecting: guest.address)); continue }
-                let known = CalendarEvent(old, existing!.zones)?.guests.first { $0.id == guest.id }?.status
-                add(id, known == guest.status || guest.status == .waiting ? nil : update(.reply(guest.status), guest.address, expecting: guest.address))
+                guard let answer = try await answer(in: notice) else { continue }
+                let id = "reply \(meeting.uid)/\(answer.update?.key?.date.timeIntervalSince1970 ?? 0)/\(answer.guest.id)"
+                switch answer.state {
+                case .open: add(id, answer.update)
+                case .recorded, .queued: add(id, nil)
+                default: continue
+                }
             default: continue
             }
         }
@@ -437,6 +439,59 @@ public actor CalendarAccount {
             add("waiting " + uid, CalendarUpdate(id: "waiting " + uid, kind: .invitation, event: event, who: organizer, warning: nil, uid: uid, key: nil, text: nil))
         }
         return order.compactMap { found[$0] }.filter { !dismissed.contains($0.id) }.sorted { ($0.event.start.date, $0.id) < ($1.event.start.date, $1.id) }
+    }
+
+    public func answer(in text: String, of message: MailMessage) async throws -> GuestAnswer? {
+        let notice = CalendarNotice(key: message.id, text: text, sender: Address(name: message.name, email: message.address), date: message.date)
+        guard let found = try await answer(in: notice) else { return nil }
+        guard [.open, .queued].contains(found.state), let uid = Meeting.uid(text) else { return found }
+        for later in try await db.notices() where later.date > message.date && Meeting.uid(later.text) == uid {
+            if let next = try await answer(in: later), let update = next.update, !next.proposes, next.guest.id == found.guest.id, update.key?.date == found.update?.key?.date {
+                return GuestAnswer(guest: found.guest, state: .replaced, event: found.event, update: nil)
+            }
+        }
+        return found
+    }
+
+    private func answer(in notice: CalendarNotice) async throws -> GuestAnswer? {
+        guard let invitation = Invitation(notice.text), let guest = invitation.answer(from: notice.sender),
+              let meeting = Meeting(notice.text), let part = meeting.events.first, let event = meeting.main else { return nil }
+        let now = try await current(meeting.uid)
+        guard let existing = now.meeting, let main = existing.main else { return GuestAnswer(guest: guest, state: .missing, event: nil, update: nil) }
+        let asked = meeting.key(part), key = asked.flatMap(existing.date(near:)), day = key?.date ?? .now
+        let dates = main.rule == nil ? [] : existing.occurrences(in: day.addingTimeInterval(-86400 * 60)..<day.addingTimeInterval(86400 * 366), calendar: URL(fileURLWithPath: "/"))
+        let shown = dates.filter { key == nil ? $0.end > day : $0.key?.date == day }.min { $0.start < $1.start }?.event ?? main
+        func found(_ state: GuestAnswer.State, _ update: CalendarUpdate? = nil) -> GuestAnswer { GuestAnswer(guest: guest, state: state, event: shown, update: update) }
+        guard main.isOrganized(by: me) else { return found(.notMine) }
+        if asked != nil, key == nil { return found(.changed) }
+        func status(_ meeting: Meeting?) -> Guest.Status? {
+            guard let meeting else { return nil }
+            return (meeting.events.first { meeting.key($0)?.date == key?.date } ?? meeting.master).flatMap { CalendarEvent($0, meeting.zones) }?.guests.first { $0.id == guest.id }?.status
+        }
+        let honest = notice.sender.email.lowercased() == guest.id
+        let id = notice.key + "/" + meeting.uid + "/" + (asked.map { String($0.date.timeIntervalSince1970) } ?? "")
+        let update = CalendarUpdate(id: id, kind: invitation.proposes ? .proposal : .reply(guest.status), event: event, who: guest.address,
+                                    warning: honest ? nil : "Sent from \(notice.sender.email)", uid: meeting.uid, key: key, text: notice.text)
+        if !invitation.proposes {
+            if guest.status == .waiting || status(existing) == guest.status {
+                let queued = now.change != nil && status(now.change?.base.flatMap(Meeting.init)) != guest.status
+                return found(queued ? .queued : .recorded, update)
+            }
+        }
+        let old = existing.events.first { existing.key($0)?.date == key?.date } ?? existing.master
+        let turns = [part, old].map { $0?.value("SEQUENCE").flatMap(Int.init) ?? 0 }
+        return turns[0] < turns[1] ? found(.changed) : found(.open, update)
+    }
+
+    public func takeBack(_ update: CalendarUpdate) async throws {
+        let now = try await current(update.uid)
+        guard var change = now.change, var meeting = now.meeting, var base = change.base.flatMap(Meeting.init) else { return }
+        let sends = try await line(change.calendar)?.sends == true, google = try await line(change.calendar)?.settings.google == true
+        base.prepareToStore(keepingAgents: sends, google: google)
+        meeting.prepareToStore(keepingAgents: sends, google: google)
+        meeting.restore(update.who, from: base, at: update.key)
+        change.text = meeting.text == base.text ? change.base : meeting.text
+        record([try await queue(change)])
     }
 
     public func dismiss(_ update: CalendarUpdate) async throws {
